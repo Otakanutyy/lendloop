@@ -1,24 +1,23 @@
 "use client";
 
 import { SignInButton, useAuth } from "@clerk/nextjs";
-import Link from "next/link";
-import { Button } from "./ui";
+import { ArrowRight } from "lucide-react";
+import { Button, ButtonLink } from "./ui/Button";
 
-export function HeroActions() {
+export function HeroActions({ size = "md" }: { size?: "md" | "lg" }) {
   const { isLoaded, isSignedIn } = useAuth();
+  const large = size === "lg" ? "min-h-12 px-6 text-base" : "";
   if (isLoaded && isSignedIn) {
     return (
-      <Link
-        href="/browse"
-        className="inline-flex rounded-lg bg-ink px-5 py-3 font-semibold text-white hover:bg-ink-soft"
-      >
-        Open your board
-      </Link>
+      <ButtonLink href="/browse" className={large}>
+        Open the board
+        <ArrowRight aria-hidden className="size-4" />
+      </ButtonLink>
     );
   }
   return (
     <SignInButton mode="modal">
-      <Button className="px-5! py-3! text-base!">Sign in to lend or borrow</Button>
+      <Button className={large}>Sign in to lend or borrow</Button>
     </SignInButton>
   );
 }

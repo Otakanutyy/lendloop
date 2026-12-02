@@ -63,7 +63,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        440,
+        660,
         300
       ]
     },
@@ -124,7 +124,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        660,
+        440,
         300
       ]
     },
@@ -178,7 +178,7 @@
           ]
         },
         "options": {
-          "timeout": 10000
+          "timeout": 4000
         }
       },
       "id": "9ff17bd3-36ee-5d67-8fe5-bab1bee1ff45",
@@ -190,8 +190,8 @@
         200
       ],
       "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 2000,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
       "onError": "continueErrorOutput"
     },
     {
@@ -268,17 +268,6 @@
       "main": [
         [
           {
-            "node": "Config",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Config": {
-      "main": [
-        [
-          {
             "node": "Token issued for this workflow?",
             "type": "main",
             "index": 0
@@ -290,7 +279,7 @@
       "main": [
         [
           {
-            "node": "Compose message",
+            "node": "Config",
             "type": "main",
             "index": 0
           }
@@ -298,6 +287,17 @@
         [
           {
             "node": "Respond: forbidden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Compose message",
             "type": "main",
             "index": 0
           }
@@ -355,11 +355,13 @@
   "settings": {
     "executionOrder": "v1",
     "saveDataErrorExecution": "all",
-    "saveDataSuccessExecution": "all",
+    "saveDataSuccessExecution": "none",
     "saveManualExecutions": true,
     "timezone": "UTC",
     "callerPolicy": "workflowsFromSameOwner",
-    "errorWorkflow": "lendloopErrorHandler"
+    "errorWorkflow": "lendloopErrorHandler",
+    "saveExecutionProgress": false,
+    "executionTimeout": 30
   },
   "pinData": {},
   "meta": {

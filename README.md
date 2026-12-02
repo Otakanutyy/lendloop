@@ -13,6 +13,7 @@ LendLoop is a neighborhood tool-lending board. Neighbors list tools, ask to borr
 - [Run it locally](#run-it-locally)
 - [Environment variables](#environment-variables)
 - [Architecture](#architecture)
+- [Interface](#interface)
 - [Security decisions](#security-decisions)
 - [Data minimization](#data-minimization)
 - [Reliability and error handling](#reliability-and-error-handling)
@@ -230,6 +231,18 @@ A request moves through a small state machine (`convex/model/domain.ts`). The `T
 
 Approving a request declines the other pending requests whose dates overlap. A new request that overlaps an approved loan is rejected.
 
+## Interface
+
+The UI is built around a workshop shadow board, where each tool's outline is painted on the pegboard so you can see what's missing. In LendLoop a tool that's available hangs solid, and a tool that's out leaves a dashed outline with its due date. That idea is used everywhere availability shows up, so it never relies on color alone.
+
+- **Type:** Archivo, one variable family. Headings use its widest setting (125%), like the label on a power tool. Body text uses the normal width.
+- **Color:** machine-paint gray-green (`#3b4c46`) for the board and primary actions, safety yellow (`#f2c12e`) for outlines and highlights, red only for overdue and destructive actions. Text contrast is at least 5.2:1.
+- **Layout:** a top navigation bar on desktop and a bottom tab bar on phones. Dialogs open as bottom sheets on phones. Requests are grouped by what needs doing: lenders see "Waiting for your answer" first, borrowers see "With you now" first, and closed requests are folded away.
+- **States:** every list has a loading skeleton, an empty state with a next step, and an error state with "Try again". A failing query takes down only its own section. The app also covers signing in, account setup and its failure, going offline, non-admins opening `/admin`, and unknown URLs. Successful actions show a toast; errors stay next to the control that failed.
+- **Details:** filters and search are kept in the URL, destructive actions ask first, dialogs trap focus and return it on close, there is a skip link, and the landing animation turns off with reduced motion.
+
+Design rules came from these skills: Anthropic's `frontend-design` (design plan and review), Vercel's `web-design-guidelines` and `react-best-practices`, and the web parts of `ui-ux-pro-max`. Anthropic's `webapp-testing` shaped the Playwright approach below.
+
 ## Security decisions
 
 **Authorization lives in Convex, not in the UI.**
@@ -260,7 +273,7 @@ Approving a request declines the other pending requests whose dates overlap. A n
 - **What n8n receives for a request event:** event ID and type, request ID, status, previous status, close reason, tool name, dates, and the recipient's opaque user ID and party. n8n gets no names, emails, descriptions, or messages.
 - **Overdue list:** request ID, borrower ID, tool name, end date, and days overdue.
 - **Notifications** go to an in-app inbox through Convex, so n8n never needs an email address. To send email instead, add a channel node in n8n and fetch the address in that branch only.
-- **n8n execution data** is pruned after 7 days (`EXECUTIONS_DATA_MAX_AGE=168`).
+- **n8n execution data:** the request-notification workflow doesn't store successful runs, because they hold names and message text. Failed runs and the daily reminder runs are kept for 7 days (`EXECUTIONS_DATA_MAX_AGE=168`), then pruned.
 - **Logs:** Convex logs only the reason code of rejected tokens, never the token.
 - **The borrow note** is visible only to the lender, the borrower, and admins.
 
@@ -274,7 +287,8 @@ Approving a request declines the other pending requests whose dates overlap. A n
 | Crashed delivery | Each attempt holds a 60 s lease. A cron job (`crons.ts`) re-drives `pending` and `delivering` rows that missed their time. |
 | Double delivery | `claimDelivery` lets only one runner hold an event. Event IDs come from the transition (`<requestId>:pending->approved`), so each transition maps to one event. |
 | Duplicate write-backs | Notifications are unique by `dedupeKey`. Reminder status is upserted by `reminder:<requestId>:<date>`, and a `sent` status is never downgraded. Convex mutations are serializable transactions, so concurrent retries can't create a second row. |
-| n8n node failures | HTTP nodes retry 3 times. In the webhook workflow, every fallible node has an error output that ends at a Respond to Webhook node with a 4xx or 5xx code. |
+| n8n node failures | In the webhook workflow, the write-back tries twice with a 4 s timeout, so the whole run finishes inside Convex's 15 s window; after that, Convex's own outbox retries. Every fallible node has an error output that ends at a Respond to Webhook node with a 4xx or 5xx code. The daily and error workflows retry HTTP calls 3 times. |
+| Workflow efficiency | A token that wasn't issued for the webhook is rejected before any other node runs. The daily run composes all reminders in one Code step and sends them in batches of 10. Each workflow has an execution timeout. |
 | Failed runs | Both workflows use **LendLoop · Error handler** as their error workflow. It reports each failed execution to Convex, and admins see it under **Automation health**. A reminder that could not be delivered is recorded as `failed`, then **Fail run** marks the execution as failed so the error workflow fires. |
 | Operator recovery | Admins can retry `failed` and `skipped` deliveries from the admin page. |
 
@@ -283,10 +297,20 @@ The bonus is implemented. Each loan shows its recent automation activity, for ex
 ## Tests
 
 ```bash
-npm test           # 30 Convex tests with convex-test: RBAC, the state machine, the outbox, signed endpoints, idempotency
+npm test           # 37 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency) and UI helpers
 npm run typecheck  # app and Convex
 npm run lint
+npm run test:ui    # 112 Playwright tests of the interface, on desktop and phone sizes
 ```
+
+### Interface tests
+
+`npm run test:ui` builds a preview of the real pages with stand-ins for `convex/react` and `@clerk/nextjs` (see `preview/`), then runs Playwright against it on a 1280 px desktop and a 375 px phone. The URL picks the scenario, for example `/browse?q.tools:list=error` or `/admin?role=user`. The preview build goes to `.next-preview` and is never deployed.
+
+- **States** (`tests/ui/states.spec.ts`): 34 pages and states, including data, empty, loading, failed, very long text, signed out, account setup, offline, non-admin and not found. Each one checks the visible text, that nothing scrolls sideways, that no script error escaped, and that axe finds no serious WCAG 2.2 AA issue.
+- **Interactions** (`tests/ui/interactions.spec.ts`): borrowing, including the error path and Escape; filters and search kept in the URL; listing, editing and deleting; approve and decline with confirmation; notifications by keyboard; the admin filter and retry; the skip link; page titles; reduced motion.
+
+Set `CHROME_PATH` to use an installed Chrome, or run `npx playwright install chromium` first.
 
 `convex/n8n.e2e.test.ts` runs the real workflow JSON in a real n8n against the real Convex handlers. The test starts a small HTTP bridge on port 3211 that serves the `convex-test` backend, so n8n talks to the same `http.ts` code as in production. It covers these cases:
 
@@ -332,8 +356,12 @@ What I would change before real users:
 ## Project layout
 
 ```
-app/                     Next.js routes. (app)/ holds the signed-in pages.
-components/              UI: AppShell, RequestList, ToolForm, BorrowForm, NotificationBell.
+app/                     Next.js routes. (app)/ holds the signed-in pages, one *View.tsx each.
+components/              AppShell, ToolTag, RequestList, BorrowDialog, ToolForm, NotificationBell.
+  ui/                    Button, Field, Dialog, Toast, and the loading, empty and error states.
+lib/                     Date helpers and request grouping, with unit tests.
+preview/                 Stand-ins for Convex and Clerk used only by the UI tests.
+tests/ui/                Playwright tests of every page state and the main interactions.
 convex/
   schema.ts              Tables and indexes.
   users.ts tools.ts requests.ts notifications.ts admin.ts

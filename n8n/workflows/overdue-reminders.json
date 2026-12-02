@@ -144,8 +144,8 @@
     },
     {
       "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "const asOf = $('Fetch overdue loans').first().json.asOf;\nconst days = $json.daysOverdue;\n\nreturn {\n  json: {\n    dedupeKey: `reminder:${$json.requestId}:${asOf}`,\n    userId: $json.borrowerId,\n    kind: 'reminder',\n    requestId: $json.requestId,\n    title: `Please return the ${$json.toolName}`,\n    body: `It was due on ${$json.endDate} (${days} ${days === 1 ? 'day' : 'days'} ago). Please return it or message the lender.`,\n    asOf,\n  },\n};"
+        "mode": "runOnceForAllItems",
+        "jsCode": "const asOf = $('Fetch overdue loans').first().json.asOf;\n\nreturn $input.all().map((item, index) => {\n  const loan = item.json;\n  const days = loan.daysOverdue;\n  return {\n    json: {\n      dedupeKey: `reminder:${loan.requestId}:${asOf}`,\n      userId: loan.borrowerId,\n      kind: 'reminder',\n      requestId: loan.requestId,\n      title: `Please return the ${loan.toolName}`,\n      body: `It was due on ${loan.endDate} (${days} ${days === 1 ? 'day' : 'days'} ago). Please return it or message the lender.`,\n      asOf,\n    },\n    pairedItem: { item: index },\n  };\n});"
       },
       "id": "03156ca0-da9c-56d9-8fb5-188db16a3c31",
       "name": "Compose reminder",
@@ -191,7 +191,13 @@
           ]
         },
         "options": {
-          "timeout": 10000
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
         }
       },
       "id": "7c5988d2-9d20-5819-b0a4-d2e0306a612b",
@@ -242,7 +248,13 @@
           ]
         },
         "options": {
-          "timeout": 10000
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
         }
       },
       "id": "5256272c-68a0-5b1e-8f50-62873fca7361",
@@ -292,7 +304,13 @@
           ]
         },
         "options": {
-          "timeout": 10000
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
         }
       },
       "id": "085c2278-e309-504d-b949-45eebdb91af9",
@@ -469,7 +487,9 @@
     "saveManualExecutions": true,
     "timezone": "UTC",
     "callerPolicy": "workflowsFromSameOwner",
-    "errorWorkflow": "lendloopErrorHandler"
+    "errorWorkflow": "lendloopErrorHandler",
+    "saveExecutionProgress": false,
+    "executionTimeout": 600
   },
   "pinData": {},
   "meta": {

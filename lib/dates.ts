@@ -1,25 +1,8 @@
-import { useSyncExternalStore } from "react";
-
-function localIsoDate(date: Date): string {
+export function localIsoDate(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-function subscribeToMidnight(onChange: () => void): () => void {
-  const now = new Date();
-  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const timer = setTimeout(onChange, nextMidnight.getTime() - now.getTime() + 1000);
-  return () => clearTimeout(timer);
-}
-
-export function useToday(): string | null {
-  return useSyncExternalStore(
-    subscribeToMidnight,
-    () => localIsoDate(new Date()),
-    () => null,
-  );
 }
 
 export function addDaysIso(iso: string, days: number): string {
@@ -53,4 +36,17 @@ export function timeAgo(timestamp: number, now: number = Date.now()): string {
     if (Math.abs(elapsed) >= ms) return relative.format(Math.round(elapsed / ms), unit);
   }
   return "just now";
+}
+
+/** Number of calendar days from start to end, counting both. */
+export function daysInclusive(startIso: string, endIso: string): number {
+  const [sy, sm, sd] = startIso.split("-").map(Number);
+  const [ey, em, ed] = endIso.split("-").map(Number);
+  return Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86_400_000) + 1;
+}
+
+const timestampDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+
+export function formatTimestampDay(timestamp: number): string {
+  return timestampDay.format(new Date(timestamp));
 }

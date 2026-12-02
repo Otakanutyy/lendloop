@@ -1,25 +1,45 @@
 "use client";
 
 import { useMutation, useQuery } from "convex/react";
+import { Bell, BellRing, Clock } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
 import { timeAgo } from "@/lib/dates";
+import { Button } from "./ui/Button";
+import { useAction } from "./ui/States";
+
+function badgeText(unread: number): string {
+  return unread > 99 ? "99+" : String(unread);
+}
+
+// The accessible name repeats the badge text, so voice users can say what they see.
+function unreadLabel(unread: number): string {
+  if (unread === 0) return "Notifications";
+  return `Notifications, ${badgeText(unread)} unread`;
+}
 
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const headingId = useId();
   const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const unread = useQuery(api.notifications.unreadCount) ?? 0;
-  const notifications = useQuery(api.notifications.list, open ? {} : "skip");
   const markAllRead = useMutation(api.notifications.markAllRead);
+  const marking = useAction(() => markAllRead({}));
 
   useEffect(() => {
     if (!open) return;
+    heading.current?.focus();
     function onPointer(event: PointerEvent) {
-      if (!container.current?.contains(event.target as Node)) setOpen(false);
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        trigger.current?.focus();
+      }
     }
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -32,71 +52,95 @@ export function NotificationBell() {
   return (
     <div className="relative" ref={container}>
       <button
+        ref={trigger}
         type="button"
         aria-expanded={open}
-        aria-controls={panelId}
-        aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+        aria-controls={open ? panelId : undefined}
+        aria-label={unreadLabel(unread)}
         onClick={() => setOpen((value) => !value)}
-        className="relative grid size-9 place-items-center rounded-full hover:bg-ink/5"
+        className="relative grid size-11 place-items-center rounded-full text-white transition-colors hover:bg-white/10"
       >
-        <svg aria-hidden viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2">
-          <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" strokeLinejoin="round" />
-          <path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" strokeLinecap="round" />
-        </svg>
+        {unread > 0 ? <BellRing aria-hidden className="size-5" /> : <Bell aria-hidden className="size-5" />}
         {unread > 0 ? (
-          <span className="absolute -right-0.5 -top-0.5 grid min-w-5 place-items-center rounded-full bg-stamp px-1 text-[11px] font-bold leading-5 text-white">
-            {unread > 99 ? "99+" : unread}
+          <span
+            aria-hidden
+            className="tabular absolute right-0.5 top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-signal px-1 text-[0.6875rem] font-bold text-ink ring-2 ring-board"
+          >
+            {badgeText(unread)}
           </span>
         ) : null}
       </button>
 
       {open ? (
-        <div
+        <section
           id={panelId}
-          className="absolute right-0 z-20 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line bg-surface shadow-lg"
+          aria-labelledby={headingId}
+          className="fixed inset-x-2 top-[4.25rem] z-40 overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[24rem]"
         >
-          <div className="flex items-center justify-between border-b border-line px-4 py-3">
-            <h2 className="font-display text-base font-bold">Notifications</h2>
-            <button
-              type="button"
-              className="text-sm font-semibold text-ink-soft hover:underline disabled:text-muted disabled:no-underline"
-              disabled={unread === 0}
-              onClick={() => void markAllRead({})}
-            >
-              Mark all as read
-            </button>
+          <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2">
+            <h2 id={headingId} ref={heading} tabIndex={-1} className="py-1.5 text-base font-bold">
+              Notifications
+            </h2>
+            {unread > 0 ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                pending={marking.pending}
+                pendingLabel="Marking…"
+                onClick={() => void marking.execute()}
+              >
+                Mark all as read
+              </Button>
+            ) : null}
           </div>
-          <ul className="max-h-96 divide-y divide-line overflow-y-auto">
-            {notifications === undefined ? (
-              <li className="px-4 py-6 text-center text-sm text-muted">Loading…</li>
-            ) : notifications.length === 0 ? (
-              <li className="px-4 py-6 text-center text-sm text-muted">
-                Nothing yet. Updates about your requests and loans show up here.
-              </li>
-            ) : (
-              notifications.map((notification) => (
-                <li key={notification._id} className="flex gap-3 px-4 py-3">
-                  <span
-                    aria-hidden
-                    className={`mt-1.5 size-2 shrink-0 rounded-full ${
-                      notification.read
-                        ? "bg-transparent"
-                        : notification.kind === "reminder"
-                          ? "bg-stamp"
-                          : "bg-ink"
-                    }`}
-                  />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold">{notification.title}</p>
-                    <p className="text-sm text-muted">{notification.body}</p>
-                    <p className="mt-1 text-xs text-muted">{timeAgo(notification._creationTime)}</p>
-                  </div>
-                </li>
-              ))
-            )}
-          </ul>
-        </div>
+          {marking.error ? <p className="px-4 pt-2 text-sm font-medium text-alert">{marking.error}</p> : null}
+          <NotificationList />
+        </section>
       ) : null}
     </div>
+  );
+}
+
+function NotificationList() {
+  const notifications = useQuery(api.notifications.list);
+  if (notifications === undefined) {
+    return (
+      <p role="status" className="px-4 py-8 text-center text-sm text-muted">
+        Loading…
+      </p>
+    );
+  }
+  if (notifications.length === 0) {
+    return (
+      <div className="px-6 py-10 text-center">
+        <Bell aria-hidden className="mx-auto size-8 text-field-line" />
+        <p className="mt-3 font-semibold">You&apos;re all caught up</p>
+        <p className="mt-1 text-sm text-muted">Updates about your requests and loans show up here.</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="max-h-[min(28rem,70dvh)] divide-y divide-line overflow-y-auto overscroll-contain">
+      {notifications.map((notification) => (
+        <li key={notification._id} className={`flex gap-3 px-4 py-3 ${notification.read ? "" : "bg-signal-soft/50"}`}>
+          <span
+            aria-hidden
+            className={`mt-0.5 grid size-8 shrink-0 place-items-center rounded-full ${
+              notification.kind === "reminder" ? "bg-alert-soft text-alert" : "bg-chalk text-board"
+            }`}
+          >
+            {notification.kind === "reminder" ? <Clock className="size-4" /> : <Bell className="size-4" />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="flex items-start justify-between gap-2 text-sm font-semibold">
+              <span className="break-words">{notification.title}</span>
+              {notification.read ? null : <span className="sr-only">Unread</span>}
+            </p>
+            <p className="break-words text-sm text-muted">{notification.body}</p>
+            <p className="mt-1 text-xs text-muted">{timeAgo(notification._creationTime)}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -146,7 +146,9 @@
     "saveDataSuccessExecution": "all",
     "saveManualExecutions": true,
     "timezone": "UTC",
-    "callerPolicy": "workflowsFromSameOwner"
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveExecutionProgress": false,
+    "executionTimeout": 120
   },
   "pinData": {},
   "meta": {

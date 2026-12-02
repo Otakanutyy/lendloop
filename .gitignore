@@ -47,3 +47,8 @@ next-env.d.ts
 .agents/
 convex/_generated/ai/
 skills-lock.json
+
+# preview build and UI test output
+/.next-preview/
+/test-results/
+/playwright-report/

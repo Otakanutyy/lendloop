@@ -14,10 +14,11 @@ This guide deploys LendLoop as two Railway services from this repository: the Ne
 1. Create a Railway service from this repository and set its root directory to `n8n`. Railway builds `n8n/Dockerfile`.
 2. Attach a volume mounted at `/home/node/.n8n`. Without it, n8n loses its database on every deploy.
 3. Generate a public domain.
-4. Set these variables. Railway's `secret()` function generates the secrets, so nobody has to copy them by hand:
+4. Set these variables. Railway's `secret()` function generates the secrets, so nobody has to copy them by hand. `RAILWAY_RUN_UID=0` lets n8n write to the root-owned volume:
 
 	```env
 	PORT=5678
+	RAILWAY_RUN_UID=0
 	N8N_ENCRYPTION_KEY=${{secret(48)}}
 	LENDLOOP_EVENTS_WEBHOOK_SECRET=${{secret(48)}}
 	LENDLOOP_AUTOMATION_API_SECRET=${{secret(48)}}
@@ -40,7 +41,6 @@ This guide deploys LendLoop as two Railway services from this repository: the Ne
 	```env
 	CONVEX_DEPLOY_KEY=<production deploy key>
 	NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=<Clerk publishable key>
-	CLERK_SECRET_KEY=<Clerk secret key>
 	N8N_EVENTS_WEBHOOK_URL=https://${{n8n.RAILWAY_PUBLIC_DOMAIN}}/webhook/lendloop/request-events
 	N8N_EVENTS_WEBHOOK_SECRET=${{n8n.LENDLOOP_EVENTS_WEBHOOK_SECRET}}
 	AUTOMATION_API_SECRET=${{n8n.LENDLOOP_AUTOMATION_API_SECRET}}

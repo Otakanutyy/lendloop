@@ -38,7 +38,7 @@ The fastest local setup runs Convex as a local deployment. Then Convex reaches n
 	1. In the [Clerk dashboard](https://dashboard.clerk.com), create an application.
 	2. Open the Convex integration page and activate it. This adds the `convex` audience to Clerk session tokens.
 	3. Copy the **Frontend API URL**. It looks like `https://verb-noun-12.clerk.accounts.dev`.
-	4. Copy `.env.local.example` to `.env.local`. Fill in `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from **API keys**.
+	4. Copy `.env.local.example` to `.env.local` and fill in `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` from **API keys**.
 
 3. Create a Convex deployment and keep the command running in its own terminal. It writes `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` to `.env.local` and pushes the functions.
 
@@ -122,7 +122,6 @@ If you run n8n without the bundled image, import the files in `n8n/workflows/`. 
 | `NEXT_PUBLIC_CONVEX_URL` | Convex client URL. `npx convex dev` writes it. |
 | `CONVEX_DEPLOYMENT` | Deployment the Convex CLI pushes to. `npx convex dev` writes it. |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (public). |
-| `CLERK_SECRET_KEY` | Clerk secret key. Used by `proxy.ts` to protect member routes. |
 
 ### Convex (`npx convex env set`)
 
@@ -228,7 +227,7 @@ Approving a request declines the other pending requests whose dates overlap. A n
 - Ownership checks are pure functions in `convex/model/permissions.ts`: `canEditTool`, `canRemoveTool`, and `checkTransition`. The tests call the real mutations as different users.
 - A user edits and deletes only their own listings and acts only on requests where they are the lender or the borrower. An admin removes any listing, sees every loan, and grants or revokes Trusted Lender. Admins do not act on other people's requests.
 - The `admin` role is stored in Convex and changes only through `ADMIN_EMAILS` (verified email only) or the internal `users:setRole` mutation. Role changes, Trusted Lender changes, listing removals, and delivery retries go to `auditLog`.
-- `proxy.ts` (Clerk) also blocks signed-out visitors from member pages. That check is for convenience. Convex is the security boundary.
+- The Next.js server holds no secret. Pages render on the client, and Convex verifies the Clerk token on every call, so signed-out visitors see a sign-in prompt and get no data.
 
 **n8n and Convex authenticate each other with signed tokens.**
 
@@ -337,6 +336,5 @@ n8n/
   docker/                Entrypoint and bootstrap that import credentials and workflows.
   Dockerfile             n8nio/n8n:2.50.6 with the LendLoop workflows baked in.
 docker-compose.yml       Local n8n.
-proxy.ts                 Clerk route protection.
 DEPLOY.md                Railway deployment guide.
 ```

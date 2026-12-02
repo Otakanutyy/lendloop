@@ -24,7 +24,7 @@ To deploy the app and n8n to Railway, follow [DEPLOY.md](DEPLOY.md).
 
 ## Run it locally
 
-You need Node.js 20.9 or later, Docker, a Clerk account, and a Convex account.
+You need Node.js 22 or later (the Convex CLI requires it), Docker, a Clerk account, and a Convex account.
 
 The fastest local setup runs Convex as a local deployment. Then Convex reaches n8n on `localhost`, and n8n reaches Convex through `host.docker.internal`. You need no tunnel.
 

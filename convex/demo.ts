@@ -42,6 +42,23 @@ type DemoTool = {
 };
 
 const TOOLS: DemoTool[] = [
+  // Listed first, so the board (newest first) opens on the photographed ones.
+  {
+    key: "tilecutter",
+    owner: "lukas",
+    name: "Manual tile cutter, 60 cm",
+    category: "hand_tools",
+    condition: "good",
+    description: "Score-and-snap cutter for wall and floor tiles up to 60 cm.",
+  },
+  {
+    key: "table",
+    owner: "amara",
+    name: "Folding party table",
+    category: "other",
+    condition: "fair",
+    description: "1.8 m table that seats six. Folds in half for the car boot.",
+  },
   {
     key: "drill",
     owner: "priya",
@@ -148,15 +165,15 @@ const TOOLS: DemoTool[] = [
     },
   },
   {
-    key: "chainsaw",
+    key: "trimmer",
     owner: "lukas",
-    name: "Battery chainsaw, 30 cm",
+    name: "Battery hedge trimmer",
     category: "garden",
     condition: "good",
-    description: "Light battery chainsaw for pruning and firewood. Two batteries, chain oil and gloves included.",
+    description: "Light 50 cm trimmer for hedges and shrubs. Two batteries, a charger and the blade guard.",
     photo: {
       id: "1734079692102-01de4d42697d",
-      alt: "Orange and white battery chainsaw lying on the grass",
+      alt: "Orange and white battery hedge trimmer lying on the grass",
       by: "FRAEM GmbH",
       username: "fraem",
       slug: "an-orange-and-white-chainsaw-laying-on-the-grass-gE5Zm8ScW0A",
@@ -266,22 +283,6 @@ const TOOLS: DemoTool[] = [
       username: "shs521",
       slug: "two-rectangular-green-and-red-tool-cases-on-white-surface-2nSdQEd-Exc",
     },
-  },
-  {
-    key: "tilecutter",
-    owner: "lukas",
-    name: "Manual tile cutter, 60 cm",
-    category: "hand_tools",
-    condition: "good",
-    description: "Score-and-snap cutter for wall and floor tiles up to 60 cm.",
-  },
-  {
-    key: "table",
-    owner: "amara",
-    name: "Folding party table",
-    category: "other",
-    condition: "fair",
-    description: "1.8 m table that seats six. Folds in half for the car boot.",
   },
 ];
 
@@ -408,7 +409,7 @@ export const seed = internalMutation({
     // a Trusted Lender suggestion. Priya already is one.
     await loan({ tool: "mower", borrower: "tom", start: -30, end: -29, status: "returned", ratings: { lender: 5, borrower: 5 } });
     await loan({ tool: "extladder", borrower: "amara", start: -21, end: -19, status: "returned", ratings: { lender: 5, borrower: 4 } });
-    await loan({ tool: "chainsaw", borrower: "mei", start: -12, end: -11, status: "returned", ratings: { lender: 4, borrower: 5 } });
+    await loan({ tool: "trimmer", borrower: "mei", start: -12, end: -11, status: "returned", ratings: { lender: 4, borrower: 5 } });
     await loan({ tool: "drill", borrower: "lukas", start: -16, end: -14, status: "returned", ratings: { lender: 5, borrower: 5 } });
     await loan({ tool: "stove", borrower: "amara", start: -9, end: -7, status: "returned", ratings: { lender: 5, borrower: 4 } });
     await loan({ tool: "washer", borrower: "priya", start: -6, end: -5, status: "returned", ratings: { lender: 4, borrower: 5 } });

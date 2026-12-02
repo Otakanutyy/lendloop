@@ -20,6 +20,8 @@ LendLoop is a neighborhood tool-lending board. Neighbors list tools, ask to borr
 - [Running this in production](#running-this-in-production)
 - [Project layout](#project-layout)
 
+To deploy the app and n8n to Railway, follow [DEPLOY.md](DEPLOY.md).
+
 ## Run it locally
 
 You need Node.js 20.9 or later, Docker, a Clerk account, and a Convex account.
@@ -307,7 +309,7 @@ N8N_E2E_URL=http://127.0.0.1:5678 N8N_E2E_CLI=/path/to/n8n-cli npm run test:e2e
 
 What I would change before real users:
 
-- **Hosting.** Deploy Next.js on Vercel or Railway with `npm run build:deploy` (`convex deploy` plus `next build`). Use a Convex production deployment and a Clerk production instance with its own domain.
+- **Hosting.** Deploy as in [DEPLOY.md](DEPLOY.md), then switch to a Clerk production instance with its own domain and a custom domain for the app.
 - **n8n.** Use PostgreSQL instead of SQLite, run task runners in external mode (`n8nio/runners`), put n8n behind HTTPS with `N8N_SECURE_COOKIE=true`, and pin and upgrade the image deliberately. 3.x is the next major. The workflows use no node that 3.0 removes.
 - **Secrets.** Keep secrets in a secret manager and rotate them. To rotate without downtime, accept both the old and the new secret for a short overlap. Use the n8n external-secrets integration instead of import-at-boot.
 - **Replay protection.** Store each token's `jti` for its lifetime and reject reuse. Today, idempotent writes make a replay harmless, but the overdue read could still be replayed within 5 minutes.
@@ -336,4 +338,5 @@ n8n/
   Dockerfile             n8nio/n8n:2.50.6 with the LendLoop workflows baked in.
 docker-compose.yml       Local n8n.
 proxy.ts                 Clerk route protection.
+DEPLOY.md                Railway deployment guide.
 ```

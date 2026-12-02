@@ -15,15 +15,6 @@ services:
       N8N_WEBHOOK_URL: ${N8N_PUBLIC_URL:-http://localhost:5678/}
       N8N_EDITOR_BASE_URL: ${N8N_PUBLIC_URL:-http://localhost:5678/}
       N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-false}
-      GENERIC_TIMEZONE: UTC
-      TZ: UTC
-      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
-      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
-      N8N_DIAGNOSTICS_ENABLED: "false"
-      N8N_PERSONALIZATION_ENABLED: "false"
-      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
-      EXECUTIONS_DATA_PRUNE: "true"
-      EXECUTIONS_DATA_MAX_AGE: "168"
     volumes:
       - n8n_data:/home/node/.n8n
     extra_hosts:

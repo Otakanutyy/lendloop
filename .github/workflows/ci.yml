@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Typecheck, lint, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Lint the OpenAPI spec
+        run: npm run lint:api
+      - name: Unit, Convex and API contract tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+        env:
+          # Only needed so the client bundle has a URL; nothing connects to it.
+          NEXT_PUBLIC_CONVEX_URL: https://ci-placeholder.convex.cloud
+
+  ui:
+    name: Interface tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Every page state on desktop and phone
+        run: npx playwright test
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: test-results/
+          retention-days: 7
+
+  n8n-e2e:
+    name: n8n end-to-end (real workflows)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Test-only secrets; they must match convex/test.helpers.ts.
+      WEBHOOK_SECRET: test-webhook-secret-0123456789abcdefgh
+      AUTOMATION_SECRET: test-automation-secret-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the n8n image from n8n/Dockerfile
+        run: docker build -t lendloop-n8n n8n
+      - name: Start n8n with the LendLoop workflows
+        run: |
+          docker run -d --name n8n \
+            --add-host=host.docker.internal:host-gateway \
+            -p 5678:5678 \
+            -e N8N_ENCRYPTION_KEY=ci-only-encryption-key-000000000000 \
+            -e LENDLOOP_EVENTS_WEBHOOK_SECRET="$WEBHOOK_SECRET" \
+            -e LENDLOOP_AUTOMATION_API_SECRET="$AUTOMATION_SECRET" \
+            -e LENDLOOP_CONVEX_SITE_URL=http://host.docker.internal:3211 \
+            -e N8N_SECURE_COOKIE=false \
+            lendloop-n8n
+          # Ready when the webhook is registered: a forged token gets 403, not 404.
+          for attempt in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+              -H 'Authorization: Bearer forged' http://127.0.0.1:5678/webhook/lendloop/request-events || true)
+            if [ "$code" = "403" ]; then echo "n8n is ready"; exit 0; fi
+            sleep 2
+          done
+          docker logs n8n
+          exit 1
+      - name: n8n CLI wrapper for on-demand runs
+        run: |
+          printf '#!/bin/sh\nexec docker exec -e N8N_RUNNERS_BROKER_PORT=5690 -e N8N_PORT=5691 n8n n8n "$@"\n' > n8n-cli.sh
+          chmod +x n8n-cli.sh
+      - name: Round trips between Convex and n8n
+        run: npm run test:e2e
+        env:
+          N8N_E2E_URL: http://127.0.0.1:5678
+          N8N_E2E_CLI: ./n8n-cli.sh
+          N8N_E2E_BRIDGE_HOST: 0.0.0.0
+      - name: n8n logs
+        if: failure()
+        run: docker logs n8n | tail -200

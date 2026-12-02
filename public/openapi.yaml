@@ -1,0 +1,577 @@
+openapi: 3.1.0
+info:
+  title: LendLoop integration API
+  version: 1.0.0
+  summary: The signed HTTP contract between Convex and n8n.
+  description: |
+    LendLoop's web app talks to Convex through typed queries and mutations over a
+    WebSocket, so it has no REST API. This document covers the machine-to-machine
+    part: the four Convex endpoints that n8n calls, and the n8n webhook that Convex
+    calls.
+
+    ## How requests are signed
+
+    Every call carries `Authorization: Bearer <JWT>`, signed with **HS256**. Each
+    direction has its own secret, so a leaked n8n credential can't forge Convex
+    events and the other way round.
+
+    | Direction | Secret (Convex env / n8n env) | `iss` | `aud` |
+    |---|---|---|---|
+    | n8n → Convex | `AUTOMATION_API_SECRET` / `LENDLOOP_AUTOMATION_API_SECRET` | `lendloop-n8n` | `lendloop-convex` |
+    | Convex → n8n | `N8N_EVENTS_WEBHOOK_SECRET` / `LENDLOOP_EVENTS_WEBHOOK_SECRET` | `lendloop-convex` | `lendloop-n8n` |
+
+    - **The payload travels inside the token's claims**, so the signature covers it.
+      Request bodies sent to Convex are ignored.
+    - `purpose` is pinned per endpoint. A token signed for one endpoint is rejected by
+      the others.
+    - Tokens live for 5 minutes (`exp`). Convex allows 30 seconds of clock skew and
+      rejects tokens older than 330 seconds (`iat`).
+    - Write-backs are idempotent: notifications are keyed by `dedupeKey`, reminder
+      status by `reminder:<requestId>:<asOf>`, failure reports by `executionId`.
+      Retrying a call never creates a second row.
+
+    The claims each endpoint expects are listed under `x-token-claims` and in the
+    schemas at the bottom of this page.
+  contact:
+    name: LendLoop source code
+    url: https://github.com/Otakanutyy/lendloop
+  license:
+    name: Take-home project, all rights reserved
+    identifier: LicenseRef-Proprietary
+
+servers:
+  - url: https://perfect-rat-33.eu-west-1.convex.site
+    description: Convex HTTP actions (production)
+
+tags:
+  - name: Convex automation endpoints
+    description: Called by n8n. Implemented in `convex/http.ts`.
+  - name: n8n webhook
+    description: Called by Convex from its outbox. Implemented in `n8n/workflows/request-notifications.json`.
+
+paths:
+  /automation/notifications:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: deliverNotification
+      summary: Write a notification to a user's in-app inbox
+      description: |
+        **Token:** `purpose: notification.deliver`, payload in the `notification` claim (schema `NotificationClaim`).
+
+        Used by the request-notification workflow and by the daily reminder workflow.
+        The recipient must be the lender or the borrower of `requestId` when it is
+        given. Calling again with the same `dedupeKey` returns `duplicate` and changes
+        nothing.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: notification.deliver
+        claim: notification
+        schema:
+          $ref: "#/components/schemas/NotificationClaim"
+      responses:
+        "200":
+          description: Stored, or already stored earlier.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteResult"
+              examples:
+                created:
+                  value: { status: created }
+                duplicate:
+                  value: { status: duplicate }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /automation/overdue-loans:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: listOverdueLoans
+      summary: List approved loans past their end date
+      description: |
+        **Token:** `purpose: overdue.list`, no payload.
+
+        `asOf` is today's date in UTC, decided by Convex so n8n's clock can't change
+        the result. A loan whose reminder for `asOf` was already recorded as `sent` is
+        left out, so the daily run can safely repeat. Only IDs, the tool name and
+        dates are returned; no names or contact details.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: overdue.list
+      responses:
+        "200":
+          description: Loans that still need today's reminder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OverdueLoans"
+              example:
+                asOf: "2026-12-03"
+                count: 1
+                loans:
+                  - requestId: jn78075x67qy7tnbkecnc4vpw18kakfm
+                    borrowerId: jx77vb68nw1437g39j53afjsjd8ka91v
+                    toolName: Cordless drill, 18V
+                    endDate: "2026-12-01"
+                    daysOverdue: 2
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /automation/reminder-status:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: recordReminderStatus
+      summary: Record whether today's overdue reminder went out
+      description: |
+        **Token:** `purpose: reminder.status`, payload in the `reminder` claim (schema `ReminderStatusClaim`).
+
+        Upserts one activity row per loan and day, keyed by
+        `reminder:<requestId>:<asOf>`. A `sent` status is never downgraded to
+        `failed`, so a late retry can't hide a reminder that did go out. The result
+        shows on the loan in the app as automation activity.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: reminder.status
+        claim: reminder
+        schema:
+          $ref: "#/components/schemas/ReminderStatusClaim"
+      responses:
+        "200":
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteResult"
+              examples:
+                created:
+                  value: { status: created }
+                updated:
+                  value: { status: updated }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /automation/workflow-failures:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: recordWorkflowFailure
+      summary: Report a failed n8n execution
+      description: |
+        **Token:** `purpose: workflow.failure`, payload in the `failure` claim (schema `WorkflowFailureClaim`).
+
+        Called by the **LendLoop · Error handler** workflow, which both other
+        workflows use as their error workflow. Failures show to admins under
+        Automation health. Repeated reports for the same `executionId` return
+        `duplicate`.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: workflow.failure
+        claim: failure
+        schema:
+          $ref: "#/components/schemas/WorkflowFailureClaim"
+      responses:
+        "200":
+          description: Stored, or already stored earlier.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /webhook/lendloop/request-events:
+    servers:
+      - url: https://n8n-production-de495118.up.railway.app
+        description: Self-hosted n8n on Railway
+    post:
+      tags: [n8n webhook]
+      operationId: receiveRequestEvent
+      summary: A borrow request was created or changed status
+      description: |
+        **Token:** `purpose: request.event`, `sub` = request ID, `jti` = event ID, payload in the `event` claim (schema `RequestEvent`).
+
+        Convex calls this from its transactional outbox after a request is created,
+        approved, declined, cancelled or marked returned. The event travels in the
+        token's `event` claim; the body repeats only `eventId`.
+
+        n8n verifies the token, checks `iss`, `aud` and `purpose`, writes the
+        notification back through `POST /automation/notifications`, and answers only
+        after that write-back. Convex treats any 2xx as delivered. On 5xx, 408, 429
+        or a timeout (15 s) it retries after 30 s, 2 min, 10 min and 30 min. Other
+        4xx answers are permanent and the event is marked `failed` at once.
+      security:
+        - convexToN8n: []
+      x-token-claims:
+        purpose: request.event
+        claim: event
+        sub: request ID
+        jti: event ID
+        schema:
+          $ref: "#/components/schemas/RequestEvent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId]
+              properties:
+                eventId:
+                  type: string
+                  description: Same as the token's `jti`.
+              additionalProperties: false
+            example:
+              eventId: "jn7at4cp7acep942s1w12584198kb51c:new->pending"
+      responses:
+        "200":
+          description: The notification reached the recipient's inbox.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, eventId, inbox]
+                properties:
+                  status:
+                    const: delivered
+                  eventId:
+                    type: string
+                  inbox:
+                    type: string
+                    enum: [created, duplicate]
+              example:
+                status: delivered
+                eventId: "jn7at4cp7acep942s1w12584198kb51c:new->pending"
+                inbox: created
+        "401":
+          description: |
+            No bearer token. n8n answers with plain text and a
+            `WWW-Authenticate: Basic` header, which makes a browser show a sign-in
+            prompt; Convex never sends a request without a token.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: No token provided
+        "403":
+          description: |
+            The signature, `exp`, `iss`, `aud` or `purpose` is wrong. A bad signature
+            gets a plain-text reason from n8n's webhook node; a valid token issued for
+            something else gets the JSON body below.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: forbidden
+                message: Token was not issued for this workflow
+            text/plain:
+              schema:
+                type: string
+              example: invalid signature
+        "422":
+          description: The event type or status change has no message. Not retried.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: unsupported_event
+                message: Unsupported event
+        "502":
+          description: The write-back to Convex failed after n8n's own retries. Convex retries later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: upstream_error
+                message: Write-back to LendLoop failed
+
+components:
+  securitySchemes:
+    n8nToConvex:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 with `AUTOMATION_API_SECRET`. Required claims: `iss: lendloop-n8n`,
+        `aud: lendloop-convex`, `iat`, `exp` (at most 5 minutes later) and the
+        endpoint's `purpose`. The endpoint's payload goes in the claim named in
+        `x-token-claims`.
+    convexToN8n:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 with `N8N_EVENTS_WEBHOOK_SECRET`. Claims: `iss: lendloop-convex`,
+        `aud: lendloop-n8n`, `purpose: request.event`, `sub` (request ID), `jti`
+        (event ID), `iat`, `exp` (5 minutes) and `event`.
+
+  responses:
+    Unauthorized:
+      description: Missing, expired or wrongly signed token, or a token for another endpoint. Only the reason code is logged, never the token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              value: { error: unauthorized, message: Missing bearer token }
+            invalid:
+              value: { error: unauthorized, message: Invalid token }
+    ValidationError:
+      description: The token is valid but its payload claim has the wrong shape.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: validation_error
+            message: Token claim "notification" does not match the expected shape
+    Rejected:
+      description: |
+        Well-formed but refused, for example an unknown user or request, or a
+        recipient who isn't the lender or borrower of the request.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: rejected
+            message: recipient is not part of this request
+    NotConfigured:
+      description: The deployment has no `AUTOMATION_API_SECRET` set.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: not_configured
+            message: AUTOMATION_API_SECRET is not set
+
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          enum: [unauthorized, validation_error, rejected, not_configured, forbidden, unsupported_event, upstream_error]
+        message:
+          type: string
+
+    WriteResult:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [created, updated, duplicate]
+
+    NotificationClaim:
+      type: object
+      description: The `notification` claim for `notification.deliver`.
+      required: [dedupeKey, userId, kind, title, body]
+      additionalProperties: false
+      properties:
+        dedupeKey:
+          type: string
+          maxLength: 200
+          description: The Convex `eventId` for request events, `reminder:<requestId>:<asOf>` for reminders.
+        userId:
+          type: string
+          description: Convex user ID of the recipient.
+        kind:
+          type: string
+          enum: [request, reminder]
+        title:
+          type: string
+          maxLength: 120
+        body:
+          type: string
+          maxLength: 600
+        requestId:
+          type: [string, "null"]
+          description: The request this notification is about. When present, the recipient must be one of its parties.
+      example:
+        dedupeKey: "jn7at4cp7acep942s1w12584198kb51c:new->pending"
+        userId: jx75f0cjyhpn02czs5drdw97md8kb4x2
+        kind: request
+        title: New borrow request
+        body: A neighbor wants to borrow your Cordless drill, 18V from 2026-12-03 to 2026-12-05. Review it under Incoming requests.
+        requestId: jn7at4cp7acep942s1w12584198kb51c
+
+    ReminderStatusClaim:
+      type: object
+      description: The `reminder` claim for `reminder.status`.
+      required: [requestId, asOf, status, channel]
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+        asOf:
+          type: string
+          format: date
+          description: The `asOf` date returned by `/automation/overdue-loans`.
+        status:
+          type: string
+          enum: [sent, failed]
+        channel:
+          type: string
+          maxLength: 40
+          examples: [in_app]
+        error:
+          type: [string, "null"]
+          maxLength: 500
+      example:
+        requestId: jn78075x67qy7tnbkecnc4vpw18kakfm
+        asOf: "2026-12-03"
+        status: sent
+        channel: in_app
+        error: null
+
+    WorkflowFailureClaim:
+      type: object
+      description: The `failure` claim for `workflow.failure`.
+      required: [executionId, workflowName, message]
+      additionalProperties: false
+      properties:
+        executionId:
+          type: string
+        workflowId:
+          type: [string, "null"]
+        workflowName:
+          type: string
+        lastNodeExecuted:
+          type: [string, "null"]
+        message:
+          type: string
+          maxLength: 1000
+        mode:
+          type: [string, "null"]
+        executionUrl:
+          type: [string, "null"]
+          format: uri
+
+    OverdueLoans:
+      type: object
+      required: [asOf, count, loans]
+      properties:
+        asOf:
+          type: string
+          format: date
+        count:
+          type: integer
+          minimum: 0
+        loans:
+          type: array
+          items:
+            type: object
+            required: [requestId, borrowerId, toolName, endDate, daysOverdue]
+            additionalProperties: false
+            properties:
+              requestId:
+                type: string
+              borrowerId:
+                type: string
+              toolName:
+                type: string
+              endDate:
+                type: string
+                format: date
+              daysOverdue:
+                type: integer
+                minimum: 1
+
+    RequestEvent:
+      type: object
+      description: The `event` claim Convex sends to n8n.
+      required: [eventId, type, occurredAt, request, recipient]
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          description: "`<requestId>:<previousStatus or new>-><status>`. One event per transition."
+        type:
+          type: string
+          enum: [request.created, request.status_changed]
+        occurredAt:
+          type: string
+          format: date-time
+        request:
+          type: object
+          required: [id, status, previousStatus, closeReason, toolName, startDate, endDate]
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+            status:
+              $ref: "#/components/schemas/RequestStatus"
+            previousStatus:
+              oneOf:
+                - $ref: "#/components/schemas/RequestStatus"
+                - type: "null"
+            closeReason:
+              type: [string, "null"]
+              enum: [declined_by_lender, overlaps_approved_loan, listing_removed, null]
+            toolName:
+              type: string
+            startDate:
+              type: string
+              format: date
+            endDate:
+              type: string
+              format: date
+        recipient:
+          type: object
+          description: Who the event is for. IDs only; n8n never receives names or email addresses.
+          required: [userId, party]
+          additionalProperties: false
+          properties:
+            userId:
+              type: string
+            party:
+              type: string
+              enum: [lender, borrower]
+      example:
+        eventId: "jn7at4cp7acep942s1w12584198kb51c:pending->approved"
+        type: request.status_changed
+        occurredAt: "2026-12-02T14:25:31.000Z"
+        request:
+          id: jn7at4cp7acep942s1w12584198kb51c
+          status: approved
+          previousStatus: pending
+          closeReason: null
+          toolName: Cordless drill, 18V
+          startDate: "2026-12-03"
+          endDate: "2026-12-05"
+        recipient:
+          userId: jx77vb68nw1437g39j53afjsjd8ka91v
+          party: borrower
+
+    RequestStatus:
+      type: string
+      enum: [pending, approved, declined, cancelled, returned]

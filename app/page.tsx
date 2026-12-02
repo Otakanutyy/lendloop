@@ -83,6 +83,19 @@ export default function HomePage() {
 
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-line py-8 text-sm text-muted">
         <span>LendLoop, a neighborhood tool-lending board.</span>
+        <nav aria-label="Project" className="flex flex-wrap gap-x-5 gap-y-2">
+          <a className="font-semibold text-ink underline-offset-4 hover:underline" href="/api-docs">
+            Integration API
+          </a>
+          <a
+            className="font-semibold text-ink underline-offset-4 hover:underline"
+            href="https://github.com/Otakanutyy/lendloop"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source code
+          </a>
+        </nav>
       </footer>
     </div>
   );

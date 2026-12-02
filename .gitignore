@@ -52,3 +52,6 @@ skills-lock.json
 /.next-preview/
 /test-results/
 /playwright-report/
+
+# Swagger UI assets, copied from node_modules at build time
+/public/api-docs/

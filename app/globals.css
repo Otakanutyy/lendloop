@@ -224,6 +224,16 @@
     animation: var(--animate-pulse-soft);
   }
 
+  /* Tailwind's reset removes list bullets; Swagger UI's markdown needs them back. */
+  .swagger-ui .markdown ul {
+    list-style: disc;
+    padding-left: 1.25rem;
+  }
+
+  .swagger-ui .markdown li + li {
+    margin-top: 0.25rem;
+  }
+
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom);
   }

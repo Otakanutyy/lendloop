@@ -1,0 +1,6 @@
+extends:
+  - recommended
+rules:
+  # Payloads travel inside the signed token, so the claim schemas are referenced
+  # from the x-token-claims extension rather than from a request body.
+  no-unused-components: off

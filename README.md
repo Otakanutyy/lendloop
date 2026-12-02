@@ -1,6 +1,11 @@
 # LendLoop
 
+[![CI](https://github.com/Otakanutyy/lendloop/actions/workflows/ci.yml/badge.svg)](https://github.com/Otakanutyy/lendloop/actions/workflows/ci.yml)
+
 Borrow what you need. Lend what you don't.
+
+- **Live app:** https://lendloop-production-ecad8c07.up.railway.app
+- **Integration API reference (Swagger UI):** https://lendloop-production-ecad8c07.up.railway.app/api-docs
 
 LendLoop is a neighborhood tool-lending board. Neighbors list tools, ask to borrow each other's tools for a date range, and get notified and reminded by n8n workflows.
 
@@ -17,6 +22,7 @@ LendLoop is a neighborhood tool-lending board. Neighbors list tools, ask to borr
 - [Security decisions](#security-decisions)
 - [Data minimization](#data-minimization)
 - [Reliability and error handling](#reliability-and-error-handling)
+- [Integration API](#integration-api)
 - [Tests](#tests)
 - [Running this in production](#running-this-in-production)
 - [Project layout](#project-layout)
@@ -294,19 +300,44 @@ Design rules came from these skills: Anthropic's `frontend-design` (design plan 
 
 The bonus is implemented. Each loan shows its recent automation activity, for example "Overdue reminder sent to borrower (in-app), 2 days ago".
 
+## Integration API
+
+The web app talks to Convex through typed queries and mutations, so it has no REST API of its own. The HTTP surface is the signed contract between Convex and n8n, documented in [`public/openapi.yaml`](public/openapi.yaml) (OpenAPI 3.1) and served as a read-only Swagger UI at [`/api-docs`](https://lendloop-production-ecad8c07.up.railway.app/api-docs).
+
+| Called by | Endpoint | Token `purpose` |
+|---|---|---|
+| n8n | `POST /automation/notifications` | `notification.deliver` |
+| n8n | `POST /automation/overdue-loans` | `overdue.list` |
+| n8n | `POST /automation/reminder-status` | `reminder.status` |
+| n8n | `POST /automation/workflow-failures` | `workflow.failure` |
+| Convex | `POST /webhook/lendloop/request-events` (n8n) | `request.event` |
+
+The spec covers the signing scheme, the claims each endpoint expects, and every response code. `convex/openapi.test.ts` keeps it honest: it validates the document against the OpenAPI 3.1 schema, checks that it lists exactly the routes in `convex/http.ts`, and checks that each payload schema has the same fields as the Convex validator. `npm run lint:api` runs Redocly's recommended rules.
+
 ## Tests
 
 ```bash
-npm test           # 37 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency) and UI helpers
+npm test           # 46 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency), the API contract, UI helpers
 npm run typecheck  # app and Convex
 npm run lint
-npm run test:ui    # 112 Playwright tests of the interface, on desktop and phone sizes
+npm run lint:api   # OpenAPI spec, Redocly recommended rules
+npm run test:ui    # 116 Playwright tests of the interface and the API docs page, on desktop and phone sizes
+npm run test:e2e   # 5 round trips through the real n8n workflows (needs a running n8n, see below)
 ```
+
+### Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request, in three parallel jobs:
+
+1. **Checks:** typecheck, lint, the OpenAPI lint, `npm test`, and a production build.
+2. **Interface:** the Playwright suite in Chromium. Traces of failed tests are kept for 7 days.
+3. **n8n end-to-end:** builds the image from `n8n/Dockerfile`, starts it with test-only secrets, and runs `npm run test:e2e` against it. This is the same image and bootstrap that runs on Railway.
 
 ### Interface tests
 
 `npm run test:ui` builds a preview of the real pages with stand-ins for `convex/react` and `@clerk/nextjs` (see `preview/`), then runs Playwright against it on a 1280 px desktop and a 375 px phone. The URL picks the scenario, for example `/browse?q.tools:list=error` or `/admin?role=user`. The preview build goes to `.next-preview` and is never deployed.
 
+- **API docs** (`tests/ui/api-docs.spec.ts`): the Swagger page lists all five endpoints, is read-only, and the spec is served.
 - **States** (`tests/ui/states.spec.ts`): 34 pages and states, including data, empty, loading, failed, very long text, signed out, account setup, offline, non-admin and not found. Each one checks the visible text, that nothing scrolls sideways, that no script error escaped, and that axe finds no serious WCAG 2.2 AA issue.
 - **Interactions** (`tests/ui/interactions.spec.ts`): borrowing, including the error path and Escape; filters and search kept in the URL; listing, editing and deleting; approve and decline with confirmation; notifications by keyboard; the admin filter and retry; the skip link; page titles; reduced motion.
 
@@ -362,6 +393,8 @@ components/              AppShell, ToolTag, RequestList, BorrowDialog, ToolForm,
 lib/                     Date helpers and request grouping, with unit tests.
 preview/                 Stand-ins for Convex and Clerk used only by the UI tests.
 tests/ui/                Playwright tests of every page state and the main interactions.
+public/openapi.yaml      OpenAPI 3.1 spec of the Convex ↔ n8n endpoints, shown at /api-docs.
+.github/workflows/ci.yml CI: checks, interface tests, n8n end-to-end.
 convex/
   schema.ts              Tables and indexes.
   users.ts tools.ts requests.ts notifications.ts admin.ts

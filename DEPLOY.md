@@ -7,12 +7,12 @@ This guide deploys LendLoop as two Railway services from this repository: the Ne
 1. In the Convex dashboard, open your project's **Production** deployment.
 2. Generate a production **deploy key**. Railway uses it to push functions during each build.
 3. Note the deployment's HTTP actions URL, `https://<deployment>.convex.site`.
-4. In Clerk, keep the development instance for a demo, or create a production instance with your own domain. Activate the Convex integration on the instance you use. Note its Frontend API URL and its two API keys.
+4. In Clerk, keep the development instance for a demo, or create a production instance with your own domain. Activate the Convex integration on the instance you use, and add the `name`, `email` and `email_verified` claims to the session token as the README shows. Note its Frontend API URL and its two API keys.
 
 ## 2. Deploy n8n
 
 1. Create a Railway service from this repository and set its root directory to `n8n`. Railway builds `n8n/Dockerfile`.
-2. Attach a volume mounted at `/home/node/.n8n`. Without it, n8n loses its database on every deploy.
+2. Attach a volume mounted at `/home/node/.n8n`. Without it, n8n loses its database on every deploy. The image sets `N8N_USER_FOLDER=/home/node`, so n8n writes there even when it runs as root.
 3. Generate a public domain.
 4. Set these variables. Railway's `secret()` function generates the secrets, so nobody has to copy them by hand. `RAILWAY_RUN_UID=0` lets n8n write to the root-owned volume:
 

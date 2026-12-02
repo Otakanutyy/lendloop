@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1
 FROM n8nio/n8n:2.50.6
 
-ENV N8N_PORT=5678 \
+# Pin the data folder to the volume path. On Railway the process runs as root
+# (RAILWAY_RUN_UID=0), so HOME is /root and n8n would otherwise write to
+# /root/.n8n, outside the volume, and lose its database on every deploy.
+ENV N8N_USER_FOLDER=/home/node \
+    N8N_PORT=5678 \
     GENERIC_TIMEZONE=UTC \
     TZ=UTC \
     N8N_BLOCK_ENV_ACCESS_IN_NODE=true \

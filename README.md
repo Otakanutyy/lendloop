@@ -37,8 +37,19 @@ The fastest local setup runs Convex as a local deployment. Then Convex reaches n
 2. Set up Clerk.
 	1. In the [Clerk dashboard](https://dashboard.clerk.com), create an application.
 	2. Open the Convex integration page and activate it. This adds the `convex` audience to Clerk session tokens.
-	3. Copy the **Frontend API URL**. It looks like `https://verb-noun-12.clerk.accounts.dev`.
-	4. Copy `.env.local.example` to `.env.local` and fill in `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` from **API keys**.
+	3. Under **Sessions → Customize session token**, add the profile claims Convex reads. Without them, `ADMIN_EMAILS` cannot match anyone:
+
+		```json
+		{
+			"aud": "convex",
+			"name": "{{user.full_name}}",
+			"email": "{{user.primary_email_address}}",
+			"email_verified": "{{user.email_verified}}"
+		}
+		```
+
+	4. Copy the **Frontend API URL**. It looks like `https://verb-noun-12.clerk.accounts.dev`.
+	5. Copy `.env.local.example` to `.env.local` and fill in `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` from **API keys**.
 
 3. Create a Convex deployment and keep the command running in its own terminal. It writes `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` to `.env.local` and pushes the functions.
 

@@ -1,0 +1,479 @@
+{
+  "id": "lendloopOverdueReminders",
+  "name": "LendLoop · Overdue reminders",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Overdue reminders\n\nRuns daily at 09:00 UTC. **Run on demand** lets an admin start it from the CLI (`n8n execute --id=lendloopOverdueReminders`) or another workflow.\n\n1. Fetch overdue loans from Convex (signed POST, 3 tries).\n2. Send each borrower an in-app reminder (`dedupeKey = reminder:<loan>:<date>`).\n3. Write the reminder status back to Convex. Convex upserts by the same key, so a re-run on the same day never double-sends; loans already reminded today are not returned by step 1.\n\nA failed reminder is recorded as `failed`, then **Fail run** marks the execution as failed so the error workflow reports it in the LendLoop admin page.",
+        "height": 400,
+        "width": 460,
+        "color": 7
+      },
+      "id": "e41f6414-2749-5a48-a452-ae03fb0b00c9",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "5ac24271-72a1-5859-bfd4-3070c19aa54f",
+      "name": "Every day at 09:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "5c8dfe13-096c-5afd-bd0e-68abd636285e",
+      "name": "Run on demand",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "21892311-2d03-5d2c-b21c-454b1c68846c",
+              "name": "convexSiteUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "bad4049d-7fb9-5df7-b4c4-db7d1b518c83",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'overdue.list', exp: Math.floor(Date.now() / 1000) + 300 }) }}",
+        "options": {}
+      },
+      "id": "d999d244-aaef-5b15-a848-f58ac4944487",
+      "name": "Sign overdue query",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/overdue-loans",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "35930293-9692-5efd-aa77-99c55cf07f2d",
+      "name": "Fetch overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "loans",
+        "options": {}
+      },
+      "id": "98401a96-440a-555b-816d-4edd13cc29b7",
+      "name": "One item per loan",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const asOf = $('Fetch overdue loans').first().json.asOf;\nconst days = $json.daysOverdue;\n\nreturn {\n  json: {\n    dedupeKey: `reminder:${$json.requestId}:${asOf}`,\n    userId: $json.borrowerId,\n    kind: 'reminder',\n    requestId: $json.requestId,\n    title: `Please return the ${$json.toolName}`,\n    body: `It was due on ${$json.endDate} (${days} ${days === 1 ? 'day' : 'days'} ago). Please return it or message the lender.`,\n    asOf,\n  },\n};"
+      },
+      "id": "03156ca0-da9c-56d9-8fb5-188db16a3c31",
+      "name": "Compose reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'notification.deliver', exp: Math.floor(Date.now() / 1000) + 300, jti: $json.dedupeKey, notification: { dedupeKey: $json.dedupeKey, userId: $json.userId, kind: $json.kind, requestId: $json.requestId, title: $json.title, body: $json.body } }) }}",
+        "options": {}
+      },
+      "id": "7df1db46-9ee4-5b2d-9691-a17e9eda3db6",
+      "name": "Sign reminder",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "7c5988d2-9d20-5819-b0a4-d2e0306a612b",
+      "name": "Send in-app reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'reminder.status', exp: Math.floor(Date.now() / 1000) + 300, reminder: { requestId: $('Compose reminder').item.json.requestId, asOf: $('Compose reminder').item.json.asOf, status: 'sent', channel: 'in_app', error: null } }) }}",
+        "options": {}
+      },
+      "id": "524b4820-5ec3-5ec2-bc79-f62f2bb905f7",
+      "name": "Sign status: sent",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        200
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/reminder-status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "5256272c-68a0-5b1e-8f50-62873fca7361",
+      "name": "Record status: sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'reminder.status', exp: Math.floor(Date.now() / 1000) + 300, reminder: { requestId: $('Compose reminder').item.json.requestId, asOf: $('Compose reminder').item.json.asOf, status: 'failed', channel: 'in_app', error: String($json.error?.message ?? 'Reminder delivery failed').slice(0, 500) } }) }}",
+        "options": {}
+      },
+      "id": "1046472e-9882-5b22-b4b3-6662ba5a7bcd",
+      "name": "Sign status: failed",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        420
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/reminder-status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "085c2278-e309-504d-b949-45eebdb91af9",
+      "name": "Record status: failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        420
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ `${$input.all().length} overdue reminder(s) could not be delivered. Their status is recorded as failed in LendLoop.` }}"
+      },
+      "id": "93cbe4a3-8413-5933-9ee0-dd2b3a3488fe",
+      "name": "Fail run",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2420,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Every day at 09:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Sign overdue query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign overdue query": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans": {
+      "main": [
+        [
+          {
+            "node": "One item per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per loan": {
+      "main": [
+        [
+          {
+            "node": "Compose reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose reminder": {
+      "main": [
+        [
+          {
+            "node": "Sign reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign reminder": {
+      "main": [
+        [
+          {
+            "node": "Send in-app reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send in-app reminder": {
+      "main": [
+        [
+          {
+            "node": "Sign status: sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign status: failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign status: sent": {
+      "main": [
+        [
+          {
+            "node": "Record status: sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign status: failed": {
+      "main": [
+        [
+          {
+            "node": "Record status: failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record status: failed": {
+      "main": [
+        [
+          {
+            "node": "Fail run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run on demand": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "lendloopErrorHandler"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

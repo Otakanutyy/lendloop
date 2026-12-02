@@ -1,0 +1,156 @@
+{
+  "id": "lendloopErrorHandler",
+  "name": "LendLoop · Error handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Error handler\n\nSet as the error workflow of the other two LendLoop workflows.\n\nIt reports each failed execution to Convex (`/automation/workflow-failures`, signed). Convex stores one row per execution ID, and admins see it under **Automation health**. The n8n execution list keeps the full details.",
+        "height": 300,
+        "width": 420,
+        "color": 7
+      },
+      "id": "e41f6414-2749-5a48-a452-ae03fb0b00c9",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a7585c22-5138-599a-a761-4412a1852faa",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "21892311-2d03-5d2c-b21c-454b1c68846c",
+              "name": "convexSiteUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "bad4049d-7fb9-5df7-b4c4-db7d1b518c83",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'workflow.failure', exp: Math.floor(Date.now() / 1000) + 300, failure: { executionId: String($json.execution?.id ?? `trigger-${$json.workflow?.id ?? 'unknown'}-${Date.now()}`), workflowId: $json.workflow?.id ?? null, workflowName: $json.workflow?.name ?? 'unknown workflow', lastNodeExecuted: $json.execution?.lastNodeExecuted ?? null, message: String($json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'Unknown error').slice(0, 1000), mode: $json.execution?.mode ?? 'trigger', executionUrl: $json.execution?.url ?? null } }) }}",
+        "options": {}
+      },
+      "id": "c5fa09ae-a9eb-5381-944b-4dc0bddb79f2",
+      "name": "Sign failure report",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/workflow-failures",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "3d7a6c8c-d4a7-56b2-90c5-16a0872ee00f",
+      "name": "Report to LendLoop",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Sign failure report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign failure report": {
+      "main": [
+        [
+          {
+            "node": "Report to LendLoop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

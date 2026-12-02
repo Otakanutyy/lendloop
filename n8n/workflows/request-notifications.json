@@ -1,0 +1,369 @@
+{
+  "id": "lendloopRequestNotify",
+  "name": "LendLoop · Request notifications",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Request notifications\n\nConvex calls this webhook when a borrow request is created or changes status.\n\n**Inbound auth:** the Webhook node verifies the HS256 token (`Authorization: Bearer …`) with the `LendLoop · Convex → n8n (JWT)` credential before anything runs. The token's claims carry the event, so the payload is covered by the signature. The IF node then pins `iss`, `aud`, and `purpose`.\n\n**Write-back:** the message goes to the user's in-app inbox through a signed call to Convex. `dedupeKey` = Convex `eventId`, so retries never create a second notification.\n\n**Failures:** a non-2xx answer makes Convex retry with backoff (5 attempts).",
+        "height": 420,
+        "width": 460,
+        "color": 7
+      },
+      "id": "e41f6414-2749-5a48-a452-ae03fb0b00c9",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop/request-events",
+        "authentication": "jwtAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "726d37e3-11bc-5c50-ac8c-2d6b9130cca9",
+      "name": "Request event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "5d6f0c3e-7b0a-4a5e-9a51-1e2b6a3c9d01",
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtInbound",
+          "name": "LendLoop · Convex → n8n (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "21892311-2d03-5d2c-b21c-454b1c68846c",
+              "name": "convexSiteUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "bad4049d-7fb9-5df7-b4c4-db7d1b518c83",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c83c34b5-818f-5f74-87b3-fbe1111f519f",
+              "leftValue": "={{ $json.jwtPayload.iss }}",
+              "rightValue": "lendloop-convex",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "5c7ce7b3-08bf-5137-aa10-0ac90febdda2",
+              "leftValue": "={{ $json.jwtPayload.aud }}",
+              "rightValue": "lendloop-n8n",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "fd240450-c818-58ae-9374-6d8026085495",
+              "leftValue": "={{ $json.jwtPayload.purpose }}",
+              "rightValue": "request.event",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "bb2472cf-297b-589c-95e4-6dde478e5795",
+              "leftValue": "={{ $json.jwtPayload.event?.eventId ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "af61e3f7-ca35-5a53-b829-b1b1f132c4ff",
+      "name": "Token issued for this workflow?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const event = $json.jwtPayload.event;\nconst { request, recipient } = event;\nconst tool = request.toolName;\nconst dates =\n  request.startDate === request.endDate\n    ? `on ${request.startDate}`\n    : `from ${request.startDate} to ${request.endDate}`;\n\nconst declineReasons = {\n  declined_by_lender: `The lender declined your request to borrow the ${tool}.`,\n  overlaps_approved_loan: `Your request for the ${tool} was declined because another neighbor booked those dates.`,\n  listing_removed: `Your request for the ${tool} was closed because the listing was removed.`,\n};\n\nconst messages = {\n  pending: {\n    title: 'New borrow request',\n    body: `A neighbor wants to borrow your ${tool} ${dates}. Review it under Incoming requests.`,\n  },\n  approved: {\n    title: 'Request approved',\n    body: `You can borrow the ${tool} ${dates}. Arrange pickup with the lender.`,\n  },\n  declined: {\n    title: 'Request declined',\n    body: declineReasons[request.closeReason] ?? `Your request for the ${tool} was declined.`,\n  },\n  cancelled: {\n    title: 'Request cancelled',\n    body: `The borrower cancelled their request for your ${tool} (${dates}).`,\n  },\n  returned: {\n    title: 'Return confirmed',\n    body: `The lender confirmed the ${tool} is back. Thanks for borrowing responsibly!`,\n  },\n};\n\nconst message = messages[request.status];\nif (!message) {\n  throw new Error(`Unsupported request status: ${request.status}`);\n}\n\nreturn {\n  json: {\n    dedupeKey: event.eventId,\n    userId: recipient.userId,\n    kind: 'request',\n    requestId: request.id,\n    title: message.title,\n    body: message.body,\n  },\n};"
+      },
+      "id": "c1392498-067e-598b-8c11-ccb4220a1fef",
+      "name": "Compose message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'notification.deliver', exp: Math.floor(Date.now() / 1000) + 300, jti: $json.dedupeKey, notification: $json }) }}",
+        "options": {}
+      },
+      "id": "0202e521-31a0-5e5f-bc40-36f77fd6a032",
+      "name": "Sign inbox write",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        200
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "9ff17bd3-36ee-5d67-8fe5-bab1bee1ff45",
+      "name": "Deliver to in-app inbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ status: 'delivered', eventId: $('Compose message').item.json.dedupeKey, inbox: $json.status }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "0e386916-3284-5a1c-a2de-80125156d6ee",
+      "name": "Respond: delivered",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1560,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ error: 'upstream_error', message: $json.error?.message ?? 'Write-back to LendLoop failed' }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "5f2ee546-a819-5a17-8720-43cc196c53ee",
+      "name": "Respond: write-back failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ error: 'unsupported_event', message: $json.error?.message ?? 'Unsupported event' }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "d7a70d51-819b-51fc-9b71-df765bdc8a55",
+      "name": "Respond: unsupported event",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1100,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ error: 'forbidden', message: 'Token was not issued for this workflow' }) }}",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "9e027dd4-bf61-51ef-aed9-a62aead7b00f",
+      "name": "Respond: forbidden",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        520
+      ]
+    }
+  ],
+  "connections": {
+    "Request event": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Token issued for this workflow?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token issued for this workflow?": {
+      "main": [
+        [
+          {
+            "node": "Compose message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: forbidden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose message": {
+      "main": [
+        [
+          {
+            "node": "Sign inbox write",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: unsupported event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign inbox write": {
+      "main": [
+        [
+          {
+            "node": "Deliver to in-app inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deliver to in-app inbox": {
+      "main": [
+        [
+          {
+            "node": "Respond: delivered",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: write-back failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "lendloopErrorHandler"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

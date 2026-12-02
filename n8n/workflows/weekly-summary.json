@@ -1,0 +1,378 @@
+{
+  "id": "lendloopWeeklySummary",
+  "name": "LendLoop · Weekly admin summary",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Weekly admin summary\n\nRuns Mondays at 08:00 UTC.\n\n1. Fetch the last 7 days from Convex (signed POST): requests, approvals, returns, expiries, overdue loans, new members and listings, failed deliveries, workflow failures and Trusted Lender suggestions.\n2. Convex also lists scheduled workflows it hasn't heard from in time, so the summary catches n8n going quiet. (Convex raises its own alert hourly too.)\n3. One in-app summary per admin (`summary:<to>:<admin>`), then email for admins who switched it on.",
+        "height": 420,
+        "width": 460,
+        "color": 7
+      },
+      "id": "72ad1aab-678d-5a63-97f7-56402f276d90",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "6dad7dfb-2be5-5503-b8e9-b70af36ffc6f",
+      "name": "Mondays at 08:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "e937c69c-378b-5f0c-a428-ac6a5a012d6d",
+      "name": "Run on demand",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "75667e40-d381-5439-99af-63bcfc926290",
+              "name": "convexSiteUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "db3208a6-249f-5d10-84f6-73dd13ce9d75",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'summary.weekly', exp: Math.floor(Date.now() / 1000) + 300 }) }}",
+        "options": {}
+      },
+      "id": "5a30bf45-fc29-5fdb-806a-20b83ceed29d",
+      "name": "Sign summary query",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/weekly-summary",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "36fff8f6-a05c-51f2-93a8-d3c6b95d6685",
+      "name": "Fetch weekly summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { from, to, adminIds, stats, quietWorkflows } = $('Fetch weekly summary').first().json;\nconst n = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;\n\nconst lines = [\n  `${n(stats.newRequests, 'new request')}: ${stats.approved} approved, ${stats.returned} returned, ${stats.expired} expired.`,\n  `${n(stats.overdueNow, 'loan')} overdue right now.`,\n  `${n(stats.newMembers, 'new member')} and ${n(stats.newListings, 'new listing')}.`,\n];\nif (stats.trustedSuggestions > 0) {\n  lines.push(`${n(stats.trustedSuggestions, 'Trusted Lender suggestion')} waiting for you.`);\n}\nif (stats.failedDeliveries > 0 || stats.workflowFailures > 0) {\n  lines.push(\n    `Needs a look: ${n(stats.failedDeliveries, 'failed delivery', 'failed deliveries')}, ${n(stats.workflowFailures, 'workflow failure')}.`,\n  );\n}\nif (quietWorkflows.length > 0) {\n  const names = quietWorkflows\n    .map((w) => (w.lastSeenAt === null ? `${w.label} (never ran)` : w.label))\n    .join(', ');\n  lines.push(`n8n hasn't run on schedule: ${names}.`);\n}\nconst body = lines.join(' ').slice(0, 600);\n\nreturn adminIds.map((userId) => ({\n  json: {\n    dedupeKey: `summary:${to}:${userId}`,\n    userId,\n    kind: 'summary',\n    title: `Your LendLoop week, ${from} to ${to}`,\n    body,\n  },\n  pairedItem: { item: 0 },\n}));"
+      },
+      "id": "67d5910a-6215-5a57-9944-52754803c62d",
+      "name": "Compose summaries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'notification.deliver', exp: Math.floor(Date.now() / 1000) + 300, jti: $json.dedupeKey, notification: { dedupeKey: $json.dedupeKey, userId: $json.userId, kind: $json.kind, requestId: $json.requestId, title: $json.title, body: $json.body } }) }}",
+        "options": {}
+      },
+      "id": "1da26d88-624a-5fbf-aa24-4dd30be2caf7",
+      "name": "Sign summary",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
+        }
+      },
+      "id": "9dcee268-0e68-5bb8-b5ff-e124414dbec2",
+      "name": "Send in-app summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Email only what this run created. A duplicate was already handled by an earlier run.\nreturn $input.all().flatMap((item, index) =>\n  item.json.status === 'created'\n    ? [{ json: $('Compose summaries').itemMatching(index).json, pairedItem: { item: index } }]\n    : [],\n);"
+      },
+      "id": "4dc70a2b-591b-5f75-a211-903ce2b4f8dd",
+      "name": "Email new summaries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopSendEmail",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "4064c13e-5b78-5a3b-b75d-841a3e09da99",
+      "name": "Email (if switched on)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ `${$input.all().length} weekly summary notification(s) could not be delivered.` }}"
+      },
+      "id": "d61db925-3d5a-558e-9527-a47b2831d457",
+      "name": "Fail run",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Mondays at 08:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run on demand": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Sign summary query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign summary query": {
+      "main": [
+        [
+          {
+            "node": "Fetch weekly summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch weekly summary": {
+      "main": [
+        [
+          {
+            "node": "Compose summaries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose summaries": {
+      "main": [
+        [
+          {
+            "node": "Sign summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign summary": {
+      "main": [
+        [
+          {
+            "node": "Send in-app summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send in-app summary": {
+      "main": [
+        [
+          {
+            "node": "Email new summaries",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email new summaries": {
+      "main": [
+        [
+          {
+            "node": "Email (if switched on)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "lendloopErrorHandler",
+    "saveExecutionProgress": false,
+    "executionTimeout": 300
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

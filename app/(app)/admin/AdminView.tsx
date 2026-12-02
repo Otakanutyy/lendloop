@@ -1,18 +1,18 @@
 "use client";
 
 import { useMutation, useQuery } from "convex/react";
-import { BadgeCheck, CircleAlert, RotateCw, ShieldCheck } from "lucide-react";
+import { BadgeCheck, CircleAlert, MapPin, Plus, RotateCw, ShieldCheck } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useMe } from "@/components/AppShell";
-import { TrustedLender } from "@/components/badges";
+import { RatingMark, TrustedLender } from "@/components/badges";
 import { RequestCardList } from "@/components/RequestList";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { EmptyState, ListSkeleton, PageHeader, SectionBoundary, SectionHeader, Skeleton, useAction } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { REQUEST_STATUSES, type RequestStatus } from "@/convex/model/domain";
+import { LIMITS, REQUEST_STATUSES, type RequestStatus } from "@/convex/model/domain";
 import { timeAgo } from "@/lib/dates";
 import { useToday } from "@/lib/useToday";
 
@@ -41,7 +41,7 @@ export function AdminView() {
     <>
       <PageHeader
         title="Admin"
-        lead="Check that notifications and reminders are going out, review every loan, and mark Trusted Lenders. Remove listings from Browse tools."
+        lead="Check that notifications and reminders are going out, review every loan, mark Trusted Lenders and manage neighborhoods. Remove listings from Browse tools."
       />
       <div className="space-y-14">
         <SectionBoundary title="Automation health didn't load">
@@ -50,8 +50,14 @@ export function AdminView() {
         <SectionBoundary title="Loans didn't load">
           <Loans />
         </SectionBoundary>
+        <SectionBoundary title="Trusted Lender suggestions didn't load">
+          <TrustedSuggestions />
+        </SectionBoundary>
         <SectionBoundary title="Members didn't load">
           <Members />
+        </SectionBoundary>
+        <SectionBoundary title="Neighborhoods didn't load">
+          <Neighborhoods />
         </SectionBoundary>
         <SectionBoundary title="The audit log didn't load">
           <AuditLog />
@@ -59,6 +65,13 @@ export function AdminView() {
       </div>
     </>
   );
+}
+
+type Schedule = { lastSeenAt: number | null; maxSilenceHours: number };
+
+/** Ran before, but not within the time Convex expects for this schedule. */
+function scheduleIsLate(schedule: Schedule, now: number = Date.now()): boolean {
+  return schedule.lastSeenAt !== null && now - schedule.lastSeenAt > schedule.maxSilenceHours * 3_600_000;
 }
 
 function AutomationHealth() {
@@ -87,8 +100,12 @@ function AutomationHealth() {
     { label: "Failed", value: health.outbox.failed, alert: health.outbox.failed > 0 },
     { label: "Skipped, n8n not set up", value: health.outbox.skipped, alert: health.outbox.skipped > 0 },
   ];
+  const late = scheduleIsLate;
   const healthy =
-    health.outbox.failed === 0 && health.outbox.skipped === 0 && health.workflowFailures.length === 0;
+    health.outbox.failed === 0 &&
+    health.outbox.skipped === 0 &&
+    health.workflowFailures.length === 0 &&
+    !health.schedules.some(late);
 
   return (
     <section aria-labelledby="automation-heading">
@@ -123,7 +140,12 @@ function AutomationHealth() {
             <li key={delivery.eventId} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
               <div className="min-w-0 text-sm">
                 <p className="font-semibold break-words">
-                  {delivery.type === "request.created" ? "New request" : "Status change"} for {delivery.toolName}
+                  {delivery.type === "request.created"
+                    ? "New request"
+                    : delivery.type === "request.message"
+                      ? "New message"
+                      : "Status change"}{" "}
+                  for {delivery.toolName}
                 </p>
                 <p className="text-muted">
                   {delivery.status}, {delivery.attempts} {delivery.attempts === 1 ? "attempt" : "attempts"}, created{" "}
@@ -154,6 +176,23 @@ function AutomationHealth() {
           ))}
         </ul>
       )}
+
+      <h3 className="mb-3 text-lg font-bold">Scheduled workflows</h3>
+      <ul className="mb-8 divide-y divide-line rounded-xl border border-line bg-surface">
+        {health.schedules.map((schedule) => {
+          const isLate = late(schedule);
+          return (
+            <li key={schedule.purpose} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
+              <span className="font-semibold">{schedule.label}</span>
+              <span className={isLate ? "font-semibold text-alert" : "text-muted"}>
+                {schedule.lastSeenAt === null
+                  ? "Hasn't run yet"
+                  : `${isLate ? "Late. Last ran" : "Last ran"} ${timeAgo(schedule.lastSeenAt)}`}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
 
       <h3 className="mb-3 text-lg font-bold">Failed n8n runs</h3>
       {health.workflowFailures.length === 0 ? (
@@ -288,6 +327,129 @@ function Members() {
               >
                 {user.trustedLender ? "Remove Trusted Lender" : "Mark as Trusted Lender"}
               </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Lenders whose borrowers rate them highly, waiting for an admin's yes. */
+function TrustedSuggestions() {
+  const suggestions = useQuery(api.admin.trustedSuggestions);
+  const setTrusted = useMutation(api.admin.setTrustedLender);
+  const approve = useAction(setTrusted);
+  const toast = useToast();
+  const [approvingId, setApprovingId] = useState<Id<"users"> | null>(null);
+
+  return (
+    <section aria-labelledby="suggestions-heading">
+      <SectionHeader id="suggestions-heading" title="Trusted Lender suggestions" count={suggestions?.length} />
+      <p className="mb-4 max-w-2xl text-muted">
+        Lenders with at least 3 ratings averaging 4.5 stars or more. Nobody is marked until you say so.
+      </p>
+      {approve.error ? (
+        <p role="alert" className="mb-3 text-sm font-medium text-alert">
+          {approve.error}
+        </p>
+      ) : null}
+      {suggestions === undefined ? (
+        <ListSkeleton rows={1} label="Loading suggestions…" />
+      ) : suggestions.length === 0 ? (
+        <p className="text-muted">No suggestions right now.</p>
+      ) : (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+          {suggestions.map((suggestion) => (
+            <li key={suggestion.userId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="font-semibold break-words">{suggestion.name}</span>
+                <RatingMark rating={{ average: suggestion.average, count: suggestion.count }} />
+              </span>
+              <Button
+                size="sm"
+                pending={approve.pending && approvingId === suggestion.userId}
+                pendingLabel="Saving…"
+                disabled={approve.pending}
+                onClick={async () => {
+                  setApprovingId(suggestion.userId);
+                  if (await approve.execute({ userId: suggestion.userId, trusted: true })) {
+                    toast.show(`${suggestion.name} is now a Trusted Lender.`);
+                  }
+                  setApprovingId(null);
+                }}
+              >
+                Mark as Trusted Lender
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Neighborhoods() {
+  const areas = useQuery(api.areas.list);
+  const createArea = useMutation(api.areas.create);
+  const create = useAction(createArea);
+  const toast = useToast();
+  const [name, setName] = useState("");
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (await create.execute({ name: trimmed })) {
+      toast.show(`Added “${trimmed}”. Members can pick it in Settings.`);
+      setName("");
+    }
+  }
+
+  return (
+    <section aria-labelledby="areas-heading">
+      <SectionHeader id="areas-heading" title="Neighborhoods" count={areas?.length} />
+      <p className="mb-4 max-w-2xl text-muted">
+        Members pick one in Settings; their listings show it and Browse tools can filter by it.
+      </p>
+      <form onSubmit={handleSubmit} className="mb-4 flex max-w-md items-end gap-2">
+        <div className="min-w-0 flex-1">
+          <label htmlFor="new-area" className="text-sm font-semibold">
+            New neighborhood
+          </label>
+          <input
+            id="new-area"
+            name="area"
+            autoComplete="off"
+            className="field mt-1.5"
+            maxLength={LIMITS.areaNameMax}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Riverside"
+          />
+        </div>
+        <Button type="submit" pending={create.pending} pendingLabel="Adding…" disabled={!name.trim()}>
+          <Plus aria-hidden className="size-4" />
+          Add
+        </Button>
+      </form>
+      {create.error ? (
+        <p role="alert" className="mb-3 text-sm font-medium text-alert">
+          {create.error}
+        </p>
+      ) : null}
+      {areas === undefined ? (
+        <ListSkeleton rows={1} label="Loading neighborhoods…" />
+      ) : areas.length === 0 ? (
+        <p className="text-muted">None yet. Add the first one above.</p>
+      ) : (
+        <ul className="flex flex-wrap gap-2">
+          {areas.map((area) => (
+            <li
+              key={area._id}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm font-semibold"
+            >
+              <MapPin aria-hidden className="size-4 text-muted" />
+              {area.name}
             </li>
           ))}
         </ul>

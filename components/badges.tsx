@@ -1,4 +1,4 @@
-import { BadgeCheck } from "lucide-react";
+import { BadgeCheck, Star } from "lucide-react";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import { formatDay } from "@/lib/dates";
@@ -61,6 +61,27 @@ export function TrustedLender({ compact = false }: { compact?: boolean }) {
     >
       <BadgeCheck aria-hidden className="size-3.5 text-board" />
       {compact ? "Trusted" : "Trusted Lender"}
+    </span>
+  );
+}
+
+/** Average stars from neighbors who borrowed from or lent to this person. */
+export function RatingMark({ rating }: { rating: { average: number; count: number } | null }) {
+  if (rating === null) return null;
+  const average = rating.average.toFixed(1);
+  const from = `${rating.count} ${rating.count === 1 ? "rating" : "ratings"}`;
+  return (
+    <span className="tabular inline-flex items-center gap-1 text-sm" title={`${average} out of 5 from ${from}`}>
+      <Star aria-hidden className="size-3.5 fill-signal text-ink" strokeWidth={1.5} />
+      <span aria-hidden className="font-semibold text-ink">
+        {average}
+      </span>
+      <span aria-hidden className="text-muted">
+        ({rating.count})
+      </span>
+      <span className="sr-only">
+        Rated {average} out of 5 from {from}
+      </span>
     </span>
   );
 }

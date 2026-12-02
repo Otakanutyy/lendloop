@@ -57,6 +57,7 @@ export const CLOSE_REASONS = [
   "declined_by_lender",
   "overlaps_approved_loan",
   "listing_removed",
+  "expired",
 ] as const;
 export const closeReasonValidator = literals(...CLOSE_REASONS);
 export type CloseReason = Infer<typeof closeReasonValidator>;
@@ -84,4 +85,23 @@ export const LIMITS = {
   maxActiveListingsPerUser: 50,
   maxPendingRequestsPerUser: 20,
   listPageSize: 200,
+  messageMax: 500,
+  messagesPerRequest: 200,
+  areaNameMax: 40,
+  maxAreas: 50,
+  photoMaxBytes: 5 * 1024 * 1024,
 } as const;
+
+/** Timing rules the automations follow. */
+export const AUTOMATION_RULES = {
+  /** A pending request gets one nudge to the lender after this long. */
+  nudgeAfterHours: 48,
+  /** Overdue loans are escalated to the lender and admins after this many days. */
+  escalateAfterDays: 7,
+} as const;
+
+export const RATING_MIN = 1;
+export const RATING_MAX = 5;
+
+/** Ratings that suggest a lender for Trusted Lender. */
+export const TRUSTED_SUGGESTION = { minRatings: 3, minAverage: 4.5 } as const;

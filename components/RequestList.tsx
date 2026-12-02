@@ -1,15 +1,15 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { Check, CircleAlert, Clock, History, MessageSquareQuote } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Check, CircleAlert, Clock, History, MessageCircle, MessageSquareQuote, Send, Star } from "lucide-react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { CloseReason } from "@/convex/model/domain";
+import { LIMITS, RATING_MAX, type CloseReason } from "@/convex/model/domain";
 import { daysInclusive, formatDay, formatTimestampDay, timeAgo } from "@/lib/dates";
 import { groupRequests, type Perspective as GroupPerspective } from "@/lib/requestGroups";
-import { DueStamp, TrustedLender } from "./badges";
+import { DueStamp, RatingMark, TrustedLender } from "./badges";
 import { Button } from "./ui/Button";
 import { ConfirmDialog } from "./ui/Dialog";
 import { EmptyState, SectionHeader, useAction } from "./ui/States";
@@ -22,11 +22,17 @@ const CLOSE_REASON_TEXT: Record<CloseReason, string> = {
   declined_by_lender: "Declined by the lender",
   overlaps_approved_loan: "Declined: another request for these dates was approved",
   listing_removed: "Closed: the listing was removed",
+  expired: "Closed: the start date passed without an answer",
 };
 
 function statusLine(request: RequestView, perspective: Perspective, today: string): string {
   switch (request.status) {
     case "pending":
+      if (request.expired) {
+        return perspective === "lender"
+          ? "The start date has passed. Decline it so they can ask again."
+          : "The start date passed before the lender answered. It closes on its own.";
+      }
       return perspective === "lender" ? "Waiting for your answer" : "Waiting for the lender";
     case "approved":
       if (request.startDate > today) return `Approved, pick-up from ${formatDay(request.startDate)}`;
@@ -63,10 +69,16 @@ function People({ request, perspective }: { request: RequestView; perspective: P
   const lender = (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className="break-words">From {request.lender.name}</span>
+      <RatingMark rating={request.lender.rating} />
       {request.lender.trustedLender ? <TrustedLender compact /> : null}
     </span>
   );
-  const borrower = <span className="break-words">For {request.borrower.name}</span>;
+  const borrower = (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="break-words">For {request.borrower.name}</span>
+      <RatingMark rating={request.borrower.rating} />
+    </span>
+  );
   if (perspective === "borrower") return lender;
   if (perspective === "lender") return borrower;
   return (
@@ -159,12 +171,14 @@ function Actions({ request, perspective, today }: { request: RequestView; perspe
   if (perspective === "lender" && request.status === "pending") {
     buttons = (
       <>
-        <Button size="sm" pending={running === "approve"} pendingLabel="Approving…" disabled={action.pending} onClick={() => void run("approve")}>
-          Approve
-        </Button>
+        {request.expired ? null : (
+          <Button size="sm" pending={running === "approve"} pendingLabel="Approving…" disabled={action.pending} onClick={() => void run("approve")}>
+            Approve
+          </Button>
+        )}
         <Button
           size="sm"
-          variant="secondary"
+          variant={request.expired ? "primary" : "secondary"}
           disabled={action.pending}
           onClick={() => {
             action.reset();
@@ -230,6 +244,177 @@ function Actions({ request, perspective, today }: { request: RequestView; perspe
   );
 }
 
+const sentAt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+/** Lender and borrower can talk about pick-up and return. The thread loads when opened. */
+function Messages({ request, perspective }: { request: RequestView; perspective: Perspective }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const closed = request.status === "declined" || request.status === "cancelled";
+  if (closed && request.messageCount === 0) return null;
+  if (perspective === "admin" && request.messageCount === 0) return null;
+  const label =
+    request.messageCount === 0
+      ? perspective === "lender"
+        ? `Message ${request.borrower.name}`
+        : `Message ${request.lender.name}`
+      : `Messages (${request.messageCount})`;
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen(!open)}
+        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg text-sm font-semibold text-board hover:text-ink"
+      >
+        <MessageCircle aria-hidden className="size-4" />
+        {open ? "Hide messages" : label}
+      </button>
+      {open ? (
+        <div id={panelId} className="mt-2">
+          <Thread requestId={request._id} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Thread({ requestId }: { requestId: Id<"requests"> }) {
+  const thread = useQuery(api.messages.list, { requestId });
+  const sendMessage = useMutation(api.messages.send);
+  const [body, setBody] = useState("");
+  const send = useAction(sendMessage);
+  const fieldId = useId();
+
+  if (thread === undefined) {
+    return <div role="status" aria-label="Loading messages…" className="skeleton h-24 rounded-xl" />;
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (await send.execute({ requestId, body: body.trim() })) setBody("");
+  }
+
+  return (
+    <div className="rounded-xl border border-line bg-paper p-3">
+      {thread.messages.length === 0 ? (
+        <p className="px-1 py-2 text-sm text-muted">
+          No messages yet. Agree a pick-up time, or ask anything about the tool.
+        </p>
+      ) : (
+        <ol className="max-h-72 space-y-2 overflow-y-auto overscroll-contain px-1 py-1" aria-label="Messages">
+          {thread.messages.map((message) => (
+            <li key={message._id} className={`flex ${message.mine ? "justify-end" : "justify-start"}`}>
+              <div
+                className={`max-w-[85%] rounded-2xl px-3 py-2 text-[0.9375rem] ${
+                  message.mine ? "rounded-br-md bg-board text-white" : "rounded-bl-md border border-line bg-surface"
+                }`}
+              >
+                <p className="whitespace-pre-wrap break-words">{message.body}</p>
+                <p className={`mt-0.5 text-xs ${message.mine ? "text-chalk/80" : "text-muted"}`}>
+                  {message.mine ? "You" : message.author.name}, {sentAt.format(message._creationTime)}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {thread.canSend ? (
+        <form onSubmit={handleSubmit} className="mt-2 flex items-end gap-2">
+          <label htmlFor={fieldId} className="sr-only">
+            New message
+          </label>
+          <textarea
+            id={fieldId}
+            name="message"
+            rows={1}
+            autoComplete="off"
+            maxLength={LIMITS.messageMax}
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && body.trim()) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+            placeholder="Write a message…"
+            className="field min-h-11 flex-1 resize-none"
+          />
+          <Button type="submit" size="sm" className="min-h-11" pending={send.pending} pendingLabel="Sending…" disabled={!body.trim()}>
+            <Send aria-hidden className="size-4" />
+            Send
+          </Button>
+        </form>
+      ) : (
+        <p className="mt-2 px-1 text-sm text-muted">This request is closed, so new messages are off.</p>
+      )}
+      {send.error ? (
+        <p role="alert" className="mt-2 px-1 text-sm font-medium text-alert">
+          {send.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Once the tool is back, each side rates the other. Ratings feed Trusted Lender suggestions. */
+function RateOther({ request, perspective }: { request: RequestView; perspective: Perspective }) {
+  const rateMutation = useMutation(api.ratings.rate);
+  const rate = useAction(rateMutation);
+  const toast = useToast();
+  const [hover, setHover] = useState<number | null>(null);
+  const groupId = useId();
+  if (!request.canRate || perspective === "admin") return null;
+  const other = perspective === "lender" ? request.borrower.name : request.lender.name;
+  const shown = hover ?? request.myRating ?? 0;
+
+  return (
+    <div className="mt-4 rounded-xl bg-paper px-3 py-2.5">
+      <p id={groupId} className="text-sm font-semibold">
+        {request.myRating === null ? `How was it with ${other}?` : `You gave ${other} ${request.myRating} of ${RATING_MAX} stars`}
+      </p>
+      <div role="radiogroup" aria-labelledby={groupId} className="mt-1 flex items-center" onMouseLeave={() => setHover(null)}>
+        {Array.from({ length: RATING_MAX }, (_, index) => {
+          const stars = index + 1;
+          return (
+            <button
+              key={stars}
+              type="button"
+              role="radio"
+              aria-checked={request.myRating === stars}
+              aria-label={`${stars} ${stars === 1 ? "star" : "stars"}`}
+              disabled={rate.pending}
+              onMouseEnter={() => setHover(stars)}
+              onFocus={() => setHover(stars)}
+              onBlur={() => setHover(null)}
+              onClick={async () => {
+                if (await rate.execute({ requestId: request._id, stars })) {
+                  toast.show(`Thanks. You gave ${other} ${stars} ${stars === 1 ? "star" : "stars"}.`);
+                }
+              }}
+              className="grid size-10 place-items-center rounded-lg"
+            >
+              <Star
+                aria-hidden
+                strokeWidth={1.5}
+                className={`size-6 transition-colors ${stars <= shown ? "fill-signal text-ink" : "text-field-line"}`}
+              />
+            </button>
+          );
+        })}
+        {request.myRating !== null ? <span className="ml-2 text-sm text-muted">Tap to change</span> : null}
+      </div>
+      {rate.error ? (
+        <p role="alert" className="mt-1 text-sm font-medium text-alert">
+          {rate.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function RequestCard({
   request,
   perspective,
@@ -266,6 +451,8 @@ export function RequestCard({
             <span className="min-w-0 break-words">{request.message}</span>
           </blockquote>
         ) : null}
+        <Messages request={request} perspective={perspective} />
+        <RateOther request={request} perspective={perspective} />
         <Activity request={request} />
         {perspective === "admin" ? null : <Actions request={request} perspective={perspective} today={today} />}
       </div>

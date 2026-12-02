@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { userMutation, userQuery, type Viewer } from "./model/auth";
-import { rangesOverlap } from "./model/dates";
+import { addDays, rangesOverlap, todayUtc } from "./model/dates";
 import { LIMITS, TRANSITIONS, type RequestAction } from "./model/domain";
 import { appError } from "./model/errors";
 import { approvedLoansForTool, findOverlap } from "./model/loans";
@@ -82,6 +82,13 @@ async function act(
   if (!check.ok) throw appError(check.code, check.message);
 
   if (action === "approve") {
+    // One day of slack for time zones, the same rule the stale-request job uses.
+    if (request.startDate < addDays(todayUtc(Date.now()), -1)) {
+      throw appError(
+        "CONFLICT",
+        "The start date has passed. Decline it, and the borrower can ask again for new dates.",
+      );
+    }
     const tool = await ctx.db.get(request.toolId);
     if (tool === null || tool.status !== "active") {
       throw appError("CONFLICT", "This listing was removed.");
@@ -156,7 +163,7 @@ export const outgoing = userQuery({
       .withIndex("by_borrower", (q) => q.eq("borrowerId", ctx.viewer._id))
       .order("desc")
       .take(PAGE);
-    return await toRequestViews(ctx, requests, today);
+    return await toRequestViews(ctx, requests, today, ctx.viewer._id);
   },
 });
 
@@ -170,6 +177,6 @@ export const incoming = userQuery({
       .withIndex("by_lender", (q) => q.eq("lenderId", ctx.viewer._id))
       .order("desc")
       .take(PAGE);
-    return await toRequestViews(ctx, requests, today);
+    return await toRequestViews(ctx, requests, today, ctx.viewer._id);
   },
 });

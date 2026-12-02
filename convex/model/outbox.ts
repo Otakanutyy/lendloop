@@ -1,5 +1,5 @@
 import { internal } from "../_generated/api";
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import type { Party, RequestStatus } from "./domain";
 import type { RequestEventPayload } from "./events";
@@ -18,11 +18,12 @@ export function buildRequestEvent(args: {
   previousStatus: RequestStatus | null;
   recipient: Party;
   nowMs: number;
+  type?: RequestEventPayload["type"];
 }): RequestEventPayload {
   const { request } = args;
   return {
     eventId: args.eventId,
-    type: args.previousStatus === null ? "request.created" : "request.status_changed",
+    type: args.type ?? (args.previousStatus === null ? "request.created" : "request.status_changed"),
     occurredAt: new Date(args.nowMs).toISOString(),
     request: {
       id: request._id,
@@ -40,6 +41,18 @@ export function buildRequestEvent(args: {
   };
 }
 
+async function enqueue(ctx: MutationCtx, eventId: string, payload: RequestEventPayload, requestId: Id<"requests">) {
+  await ctx.db.insert("outbox", {
+    eventId,
+    requestId,
+    payload,
+    status: "pending",
+    attempts: 0,
+    nextAttemptAt: Date.parse(payload.occurredAt),
+  });
+  await ctx.scheduler.runAfter(0, internal.automation.deliverEvent, { eventId });
+}
+
 export async function enqueueRequestEvent(
   ctx: MutationCtx,
   args: {
@@ -50,13 +63,26 @@ export async function enqueueRequestEvent(
 ): Promise<void> {
   const nowMs = Date.now();
   const eventId = `${args.request._id}:${args.previousStatus ?? "new"}->${args.request.status}`;
-  await ctx.db.insert("outbox", {
+  await enqueue(ctx, eventId, buildRequestEvent({ ...args, eventId, nowMs }), args.request._id);
+}
+
+/**
+ * A new message on a request. The event carries no message text: n8n only
+ * tells the other person that there is something to read.
+ */
+export async function enqueueMessageEvent(
+  ctx: MutationCtx,
+  args: { request: Doc<"requests">; messageId: Id<"messages">; recipient: Party },
+): Promise<void> {
+  const nowMs = Date.now();
+  const eventId = `${args.request._id}:message:${args.messageId}`;
+  const payload = buildRequestEvent({
     eventId,
-    requestId: args.request._id,
-    payload: buildRequestEvent({ ...args, eventId, nowMs }),
-    status: "pending",
-    attempts: 0,
-    nextAttemptAt: nowMs,
+    request: args.request,
+    previousStatus: args.request.status,
+    recipient: args.recipient,
+    nowMs,
+    type: "request.message",
   });
-  await ctx.scheduler.runAfter(0, internal.automation.deliverEvent, { eventId });
+  await enqueue(ctx, eventId, payload, args.request._id);
 }

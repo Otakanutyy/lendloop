@@ -1,24 +1,40 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { useState, type FormEvent } from "react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { LIMITS } from "@/convex/model/domain";
-import { addDaysIso, daysInclusive, formatDay, formatRange } from "@/lib/dates";
+import { LIMITS, type Category } from "@/convex/model/domain";
+import type { PhotoView } from "@/convex/model/views";
+import { addDaysIso, daysInclusive, formatRange } from "@/lib/dates";
+import { BookingCalendar, bookingOverlapping, type Booking } from "./BookingCalendar";
+import { ToolPhoto } from "./ToolPhoto";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Field, FormError } from "./ui/Field";
 import { useAction } from "./ui/States";
 import { useToast } from "./ui/Toast";
 
+/** Up to three days from tomorrow, stopping before the first booked day. */
+function firstFreeRange(bookings: Booking[], today: string): { startDate: string; endDate: string } {
+  let start = addDaysIso(today, 1);
+  for (let tries = 0; tries < LIMITS.maxDaysAhead && bookingOverlapping(bookings, start, start); tries++) {
+    start = addDaysIso(start, 1);
+  }
+  let end = start;
+  while (daysInclusive(start, end) < 3 && !bookingOverlapping(bookings, addDaysIso(end, 1), addDaysIso(end, 1))) {
+    end = addDaysIso(end, 1);
+  }
+  return { startDate: start, endDate: end };
+}
+
 export type BorrowTarget = {
   _id: Id<"tools">;
   name: string;
+  category: Category;
+  photo: PhotoView;
   description: string;
   lenderName: string;
-  /** First booked day after today, if any. The request must end before it. */
-  nextBookingStart: string | null;
 };
 
 export function BorrowDialog({
@@ -44,16 +60,26 @@ export function BorrowDialog({
 
 function BorrowForm({ tool, today, onDone }: { tool: BorrowTarget; today: string; onDone: () => void }) {
   const createRequest = useMutation(api.requests.create);
+  const bookings = useQuery(api.tools.bookings, { toolId: tool._id, today });
   const toast = useToast();
-  const [startDate, setStartDate] = useState(addDaysIso(today, 1));
-  const [endDate, setEndDate] = useState(addDaysIso(today, 3));
+  // Until the borrower picks, suggest the first free days once the bookings are in.
+  const [picked, setPicked] = useState<{ startDate: string; endDate: string } | null>(null);
+  const suggested = bookings ? firstFreeRange(bookings, today) : { startDate: "", endDate: "" };
+  const { startDate, endDate } = picked ?? suggested;
   const [message, setMessage] = useState("");
   const send = useAction(createRequest);
-  const latestEnd = addDaysIso(startDate, LIMITS.maxLoanDays - 1);
+  const lastDay = addDaysIso(today, LIMITS.maxDaysAhead);
+  const latestEnd = startDate ? addDaysIso(startDate, LIMITS.maxLoanDays - 1) : lastDay;
   const days = startDate && endDate && endDate >= startDate ? daysInclusive(startDate, endDate) : null;
+  const clash = days !== null && bookings ? bookingOverlapping(bookings, startDate, endDate) : null;
+
+  function setRange(start: string, end: string) {
+    setPicked({ startDate: start, endDate: end });
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (clash) return;
     const sent = await send.execute({
       toolId: tool._id,
       startDate,
@@ -68,9 +94,26 @@ function BorrowForm({ tool, today, onDone }: { tool: BorrowTarget; today: string
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
-      {tool.description ? (
-        <p className="rounded-xl bg-paper px-4 py-3 text-[0.9375rem] text-ink break-words">{tool.description}</p>
-      ) : null}
+      <div className="flex items-start gap-4 rounded-xl bg-paper p-3">
+        <div className="w-24 shrink-0 sm:w-28">
+          <ToolPhoto photo={tool.photo} category={tool.category} sizes="7rem" priority />
+        </div>
+        <p className="min-w-0 text-[0.9375rem] text-ink break-words">{tool.description}</p>
+      </div>
+
+      {bookings === undefined ? (
+        <div role="status" aria-label="Loading bookings…" className="skeleton h-80 rounded-xl" />
+      ) : (
+        <BookingCalendar
+          today={today}
+          lastDay={lastDay}
+          maxLoanDays={LIMITS.maxLoanDays}
+          bookings={bookings}
+          startDate={startDate}
+          endDate={endDate}
+          onChange={setRange}
+        />
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="From">
@@ -82,14 +125,12 @@ function BorrowForm({ tool, today, onDone }: { tool: BorrowTarget; today: string
               className="field tabular"
               required
               min={today}
-              max={addDaysIso(today, LIMITS.maxDaysAhead)}
+              max={lastDay}
               value={startDate}
               onChange={(event) => {
                 const value = event.target.value;
-                setStartDate(value);
-                if (value && (value > endDate || endDate > addDaysIso(value, LIMITS.maxLoanDays - 1))) {
-                  setEndDate(value);
-                }
+                const resetEnd = value && (value > endDate || endDate > addDaysIso(value, LIMITS.maxLoanDays - 1));
+                setRange(value, resetEnd ? value : endDate);
               }}
             />
           )}
@@ -105,16 +146,20 @@ function BorrowForm({ tool, today, onDone }: { tool: BorrowTarget; today: string
               min={startDate || today}
               max={latestEnd}
               value={endDate}
-              onChange={(event) => setEndDate(event.target.value)}
+              onChange={(event) => setRange(startDate, event.target.value)}
             />
           )}
         </Field>
       </div>
-      <p className="-mt-2 text-sm text-muted" aria-live="polite">
-        {days === null
-          ? `Pick up to ${LIMITS.maxLoanDays} days.`
-          : `${formatRange(startDate, endDate)}, ${days} ${days === 1 ? "day" : "days"}. Up to ${LIMITS.maxLoanDays} days.`}
-        {tool.nextBookingStart ? ` Already booked from ${formatDay(tool.nextBookingStart)}.` : ""}
+      <p
+        className={`-mt-2 text-sm ${clash ? "font-semibold text-alert" : "text-muted"}`}
+        aria-live="polite"
+      >
+        {clash
+          ? `A neighbor has it ${formatRange(clash.startDate, clash.endDate)}. Pick days around that booking.`
+          : days === null
+            ? `Pick up to ${LIMITS.maxLoanDays} days.`
+            : `${formatRange(startDate, endDate)}, ${days} ${days === 1 ? "day" : "days"}. Up to ${LIMITS.maxLoanDays} days.`}
       </p>
 
       <Field
@@ -142,7 +187,7 @@ function BorrowForm({ tool, today, onDone }: { tool: BorrowTarget; today: string
         <Button variant="secondary" onClick={onDone} disabled={send.pending}>
           Cancel
         </Button>
-        <Button type="submit" pending={send.pending} pendingLabel="Sending…">
+        <Button type="submit" pending={send.pending} pendingLabel="Sending…" disabled={clash !== null || days === null}>
           Send request
         </Button>
       </div>

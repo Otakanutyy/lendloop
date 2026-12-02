@@ -8,7 +8,23 @@ export const AUTOMATION_PURPOSES = {
   overdueList: "overdue.list",
   reminderStatus: "reminder.status",
   workflowFailure: "workflow.failure",
+  upcomingList: "upcoming.list",
+  staleProcess: "stale.process",
+  weeklySummary: "summary.weekly",
+  emailLookup: "email.lookup",
 } as const;
+export type AutomationPurpose = (typeof AUTOMATION_PURPOSES)[keyof typeof AUTOMATION_PURPOSES];
+
+/**
+ * How often each scheduled workflow calls Convex, with slack. If a purpose
+ * hasn't been seen for longer than this, admins get an alert.
+ */
+export const HEARTBEAT_EXPECTATIONS: Partial<Record<AutomationPurpose, { label: string; maxSilenceHours: number }>> = {
+  "overdue.list": { label: "Overdue reminders", maxSilenceHours: 26 },
+  "upcoming.list": { label: "Upcoming loan reminders", maxSilenceHours: 26 },
+  "stale.process": { label: "Stale requests", maxSilenceHours: 8 },
+  "summary.weekly": { label: "Weekly admin summary", maxSilenceHours: 7 * 24 + 2 },
+};
 
 export const notificationInputValidator = v.object({
   dedupeKey: v.string(),
@@ -43,10 +59,59 @@ export type WorkflowFailureInput = Infer<typeof workflowFailureInputValidator>;
 export const overdueLoanValidator = v.object({
   requestId: v.string(),
   borrowerId: v.string(),
+  lenderId: v.string(),
   toolName: v.string(),
   endDate: v.string(),
   daysOverdue: v.number(),
+  /** True from the 7th day overdue: n8n also tells the lender and the admins, once. */
+  escalate: v.boolean(),
 });
+
+export const upcomingPickupValidator = v.object({
+  requestId: v.string(),
+  lenderId: v.string(),
+  borrowerId: v.string(),
+  toolName: v.string(),
+  startDate: v.string(),
+  endDate: v.string(),
+});
+
+export const upcomingReturnValidator = v.object({
+  requestId: v.string(),
+  borrowerId: v.string(),
+  toolName: v.string(),
+  endDate: v.string(),
+});
+
+export const staleNudgeValidator = v.object({
+  requestId: v.string(),
+  lenderId: v.string(),
+  toolName: v.string(),
+  startDate: v.string(),
+  endDate: v.string(),
+  waitingHours: v.number(),
+});
+
+export const weeklyStatsValidator = v.object({
+  newMembers: v.number(),
+  newListings: v.number(),
+  newRequests: v.number(),
+  approved: v.number(),
+  returned: v.number(),
+  expired: v.number(),
+  overdueNow: v.number(),
+  failedDeliveries: v.number(),
+  workflowFailures: v.number(),
+  trustedSuggestions: v.number(),
+});
+
+export const quietWorkflowValidator = v.object({
+  purpose: v.string(),
+  label: v.string(),
+  lastSeenAt: v.union(v.number(), v.null()),
+});
+
+export const emailLookupInputValidator = v.object({ userId: v.string() });
 
 export const TEXT_LIMITS = {
   dedupeKey: 200,

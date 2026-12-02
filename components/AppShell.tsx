@@ -10,7 +10,7 @@ import {
   useQuery,
 } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { Hand, Inbox, LayoutGrid, ShieldCheck, Tags, WifiOff, type LucideIcon } from "lucide-react";
+import { Hand, Inbox, LayoutGrid, Settings, ShieldCheck, Tags, WifiOff, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
@@ -171,8 +171,9 @@ function Member({ children }: { children: ReactNode }) {
     <MeContext.Provider value={me}>
       <TopBar>
         <DesktopNav items={nav} />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <NotificationBell />
+          <SettingsLink />
           <div className="grid size-11 place-items-center">
             <UserButton />
           </div>
@@ -184,6 +185,23 @@ function Member({ children }: { children: ReactNode }) {
       </main>
       <MobileNav items={nav} />
     </MeContext.Provider>
+  );
+}
+
+function SettingsLink() {
+  const pathname = usePathname();
+  const active = isActive(pathname, "/settings");
+  return (
+    <Link
+      href="/settings"
+      aria-label="Settings"
+      aria-current={active ? "page" : undefined}
+      className={`grid size-11 place-items-center rounded-full transition-colors hover:bg-white/10 ${
+        active ? "bg-white/15 text-signal" : "text-white"
+      }`}
+    >
+      <Settings aria-hidden className="size-5" />
+    </Link>
   );
 }
 

@@ -11,6 +11,23 @@ import type { Category } from "@/convex/model/domain";
 import * as fixtures from "./fixtures";
 import { authState, connectionState, mutationState, queryState, roleState, setupState } from "./scenario";
 
+const PREVIEW_UPLOAD_URL = "https://preview.invalid/upload";
+
+// Photo uploads go to a Convex storage URL; in preview they never leave the page.
+if (typeof window !== "undefined") {
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === PREVIEW_UPLOAD_URL) {
+      await delay(300);
+      return new Response(JSON.stringify({ storageId: "preview_storage" }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return realFetch(input, init);
+  };
+}
+
 const LOADING = Symbol("loading");
 const FAILED = Symbol("failed");
 type Snapshot = unknown;
@@ -62,6 +79,14 @@ function answer(name: string, args: Record<string, unknown>): Snapshot {
       return empty ? [] : fixtures.users(full);
     case "admin:auditLog":
       return empty ? [] : fixtures.audit();
+    case "admin:trustedSuggestions":
+      return empty ? [] : fixtures.trustedSuggestions(full);
+    case "areas:list":
+      return empty ? [] : fixtures.areas();
+    case "tools:bookings":
+      return empty ? [] : fixtures.bookings();
+    case "messages:list":
+      return empty ? { messages: [], canSend: true } : fixtures.thread(full, String(args.requestId));
     default:
       throw new Error(`Preview has no fixture for ${name}`);
   }
@@ -99,6 +124,7 @@ export function useMutation(reference: FunctionReference<"mutation">) {
     if (mode === "error") {
       throw new ConvexError({ code: "CONFLICT", message: "Someone else changed this a moment ago. Refresh and try again." });
     }
+    if (name === "tools:generatePhotoUploadUrl") return PREVIEW_UPLOAD_URL;
     return null;
   };
 }

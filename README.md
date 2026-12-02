@@ -11,7 +11,8 @@ LendLoop is a neighborhood tool-lending board. Neighbors list tools, ask to borr
 
 - **Stack:** Next.js 16 (App Router), TypeScript, Clerk, Convex, n8n 2.50 (self-hosted with Docker).
 - **Roles:** `user` and `admin`. Every rule is enforced in Convex functions; the UI only hides buttons.
-- **Automations:** request notifications, daily overdue reminders, and an error workflow. Calls are signed in both directions, write-backs are idempotent, and failures are retried and shown to admins.
+- **Automations (7 n8n workflows):** request and message notifications, daily overdue reminders with escalation to the lender and admins from day 7, day-before pick-up and return reminders, stale-request clean-up (nudge after 48 h, auto-close once the start date passes), a weekly admin summary that also flags schedules gone quiet, optional email through Resend, and an error workflow. Calls are signed in both directions, write-backs are idempotent, and failures are retried and shown to admins.
+- **Beyond the brief:** listing photos (uploads, or credited Unsplash photos in the demo data, always cropped to 4:3 and never stretched), a booking calendar in the borrow form, messages between lender and borrower, ratings after a return that suggest Trusted Lenders to admins, neighborhoods with a Browse filter, and per-member email opt-in.
 
 ## Contents
 
@@ -88,7 +89,7 @@ The fastest local setup runs Convex as a local deployment. Then Convex reaches n
 	docker compose up -d --build
 	```
 
-	On start, the container imports the two JWT credentials and the three workflows, then publishes them. Open http://localhost:5678 and create the n8n owner account.
+	On start, the container imports the credentials and the seven workflows, then publishes them. Open http://localhost:5678 and create the n8n owner account.
 
 7. Start the app.
 
@@ -103,6 +104,14 @@ To run the overdue reminders immediately instead of waiting for 09:00 UTC, open 
 ```bash
 docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=lendloopOverdueReminders
 ```
+
+### Demo data
+
+`npx convex run demo:seed` adds three neighborhoods, five demo neighbors (they can't sign in) and 17 listings, 15 with free Unsplash photos credited on each card, plus loan history and ratings. Demo requests are written directly, so nothing reaches n8n. `npx convex run demo:clear` removes it all.
+
+### Email (optional)
+
+Members switch email on in **Settings**. Convex keeps their address only while it's on, and n8n asks for it only when sending. Set `LENDLOOP_EMAIL_FROM` and `LENDLOOP_EMAIL_API_KEY` (a [Resend](https://resend.com) key) on the n8n container to turn sending on; `LENDLOOP_APP_URL` adds a link to each email. Without them, email stays off and everything still arrives in the app. Each email uses the notification's `dedupeKey` as Resend's `Idempotency-Key`.
 
 ### Making yourself an admin without ADMIN_EMAILS
 
@@ -317,12 +326,12 @@ The spec covers the signing scheme, the claims each endpoint expects, and every 
 ## Tests
 
 ```bash
-npm test           # 46 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency), the API contract, UI helpers
+npm test           # 66 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency), the API contract, UI helpers
 npm run typecheck  # app and Convex
 npm run lint
 npm run lint:api   # OpenAPI spec, Redocly recommended rules
-npm run test:ui    # 116 Playwright tests of the interface and the API docs page, on desktop and phone sizes
-npm run test:e2e   # 5 round trips through the real n8n workflows (needs a running n8n, see below)
+npm run test:ui    # 154 Playwright tests of the interface and the API docs page, on desktop and phone sizes
+npm run test:e2e   # 11 round trips through the real n8n workflows (needs a running n8n, see below)
 ```
 
 ### Continuous integration

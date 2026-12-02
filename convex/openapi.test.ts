@@ -7,13 +7,18 @@ import { parse } from "yaml";
 import http from "./http";
 import {
   AUTOMATION_PURPOSES,
+  emailLookupInputValidator,
   notificationInputValidator,
   overdueLoanValidator,
   reminderStatusInputValidator,
+  staleNudgeValidator,
+  upcomingPickupValidator,
+  upcomingReturnValidator,
+  weeklyStatsValidator,
   workflowFailureInputValidator,
 } from "./model/automationApi";
-import { REQUEST_STATUSES } from "./model/domain";
-import { requestEventPayloadValidator } from "./model/events";
+import { CLOSE_REASONS, REQUEST_STATUSES } from "./model/domain";
+import { NOTIFICATION_KINDS, requestEventPayloadValidator } from "./model/events";
 
 /**
  * Keeps public/openapi.yaml honest: it must be a valid OpenAPI 3.1 document,
@@ -86,16 +91,32 @@ describe("public/openapi.yaml", () => {
     ["ReminderStatusClaim", reminderStatusInputValidator],
     ["WorkflowFailureClaim", workflowFailureInputValidator],
     ["RequestEvent", requestEventPayloadValidator],
+    ["EmailLookupClaim", emailLookupInputValidator],
   ] as const)("%s has the same fields as the Convex validator", (name, validator) => {
     expect(shapeOfSchema(spec.components.schemas[name])).toEqual(shapeOf(validator));
   });
 
-  test("overdue loans have the same fields as the Convex validator", () => {
-    const loans = spec.components.schemas.OverdueLoans.properties?.loans as { items: Schema };
-    expect(shapeOfSchema(loans.items)).toEqual(shapeOf(overdueLoanValidator));
+  const itemsOf = (schema: string, property: string) =>
+    (spec.components.schemas[schema].properties?.[property] as { items: Schema }).items;
+
+  test.each([
+    ["OverdueLoans.loans", () => itemsOf("OverdueLoans", "loans"), overdueLoanValidator],
+    ["UpcomingLoans.pickups", () => itemsOf("UpcomingLoans", "pickups"), upcomingPickupValidator],
+    ["UpcomingLoans.returns", () => itemsOf("UpcomingLoans", "returns"), upcomingReturnValidator],
+    ["StaleRequests.nudges", () => itemsOf("StaleRequests", "nudges"), staleNudgeValidator],
+    [
+      "WeeklySummary.stats",
+      () => spec.components.schemas.WeeklySummary.properties?.stats as Schema,
+      weeklyStatsValidator,
+    ],
+  ] as const)("%s has the same fields as the Convex validator", (_name, schema, validator) => {
+    expect(shapeOfSchema(schema())).toEqual(shapeOf(validator));
   });
 
-  test("request statuses match the domain model", () => {
+  test("request statuses, close reasons and notification kinds match the domain model", () => {
     expect(spec.components.schemas.RequestStatus.enum).toEqual([...REQUEST_STATUSES]);
+    const request = spec.components.schemas.RequestEvent.properties?.request as Schema;
+    expect(request.properties?.closeReason.enum).toEqual([...CLOSE_REASONS, null]);
+    expect(spec.components.schemas.NotificationClaim.properties?.kind.enum).toEqual([...NOTIFICATION_KINDS]);
   });
 });

@@ -6,7 +6,7 @@ info:
   description: |
     LendLoop's web app talks to Convex through typed queries and mutations over a
     WebSocket, so it has no REST API. This document covers the machine-to-machine
-    part: the four Convex endpoints that n8n calls, and the n8n webhook that Convex
+    part: the eight Convex endpoints that n8n calls, and the n8n webhook that Convex
     calls.
 
     ## How requests are signed
@@ -119,9 +119,12 @@ paths:
                 loans:
                   - requestId: jn78075x67qy7tnbkecnc4vpw18kakfm
                     borrowerId: jx77vb68nw1437g39j53afjsjd8ka91v
+                    lenderId: jx75f0cjyhpn02czs5drdw97md8kb4x2
                     toolName: Cordless drill, 18V
                     endDate: "2026-12-01"
                     daysOverdue: 2
+                    escalate: false
+                adminIds: []
         "401":
           $ref: "#/components/responses/Unauthorized"
         "503":
@@ -199,6 +202,134 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "422":
           $ref: "#/components/responses/Rejected"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /automation/upcoming-loans:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: listUpcomingLoans
+      summary: Loans that start or end tomorrow
+      description: |
+        **Token:** `purpose: upcoming.list`, no payload.
+
+        Feeds the daily heads-up: "pick-up tomorrow" to both sides and "due back
+        tomorrow" to the borrower, so fewer loans end up overdue. IDs and dates only.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: upcoming.list
+      responses:
+        "200":
+          description: Tomorrow's pick-ups and returns.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpcomingLoans"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /automation/stale-requests:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: processStaleRequests
+      summary: Close expired requests and list ones to nudge
+      description: |
+        **Token:** `purpose: stale.process`, no payload.
+
+        Convex declines pending requests whose start date passed (with a day of
+        slack for time zones) with `closeReason: expired`. That change goes out
+        through the outbox, so the borrower hears about it from the
+        request-notification workflow. It also returns requests that have waited
+        48 hours for the lender and haven't been nudged; n8n nudges with
+        `dedupeKey: nudge:<requestId>`, which takes them off the list.
+
+        This is the only automation endpoint that changes request state. Running
+        it twice in a row is safe: nothing is left to expire the second time.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: stale.process
+      responses:
+        "200":
+          description: What was expired, and who to nudge.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaleRequests"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /automation/weekly-summary:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: weeklySummary
+      summary: Last week's numbers for the admin summary
+      description: |
+        **Token:** `purpose: summary.weekly`, no payload.
+
+        Counts only, plus admin IDs. `quietWorkflows` names scheduled workflows
+        that haven't called Convex when expected. Convex also checks this every
+        hour on its own and alerts admins, since a stopped n8n can't report itself.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: summary.weekly
+      responses:
+        "200":
+          description: The summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeeklySummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/NotConfigured"
+
+  /automation/email-recipient:
+    post:
+      tags: [Convex automation endpoints]
+      operationId: lookupEmailRecipient
+      summary: The email address for a notification, if the member opted in
+      description: |
+        **Token:** `purpose: email.lookup`, payload in the `recipient` claim (schema `EmailLookupClaim`).
+
+        Email is off by default. Convex stores an address only while the member has
+        email switched on, so this returns `null` for everyone else. n8n asks for the
+        address right before sending and doesn't keep it.
+      security:
+        - n8nToConvex: []
+      x-token-claims:
+        purpose: email.lookup
+        claim: recipient
+        schema:
+          $ref: "#/components/schemas/EmailLookupClaim"
+      responses:
+        "200":
+          description: The address, or null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email]
+                properties:
+                  email:
+                    type: [string, "null"]
+                    format: email
+              examples:
+                optedIn:
+                  value: { email: neighbor@example.com }
+                optedOut:
+                  value: { email: null }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "503":
           $ref: "#/components/responses/NotConfigured"
 
@@ -400,13 +531,21 @@ components:
         dedupeKey:
           type: string
           maxLength: 200
-          description: The Convex `eventId` for request events, `reminder:<requestId>:<asOf>` for reminders.
+          description: |
+            The Convex `eventId` for request events, `reminder:<requestId>:<asOf>` for
+            overdue reminders, `nudge:<requestId>` for nudges (Convex uses it to send
+            only one), `pickup:<requestId>:<userId>`, `due:<requestId>`,
+            `escalation:<requestId>:<userId>` and `summary:<to>:<userId>`.
         userId:
           type: string
           description: Convex user ID of the recipient.
         kind:
           type: string
-          enum: [request, reminder]
+          enum: [request, reminder, heads_up, nudge, message, escalation, summary, system]
+          description: |
+            `summary` and `system` go to admins only. `escalation` may go to an admin
+            who isn't part of the request. `request`, `heads_up`, `nudge` and
+            `escalation` also appear in the loan's automation log.
         title:
           type: string
           maxLength: 120
@@ -478,7 +617,7 @@ components:
 
     OverdueLoans:
       type: object
-      required: [asOf, count, loans]
+      required: [asOf, count, loans, adminIds]
       properties:
         asOf:
           type: string
@@ -490,7 +629,70 @@ components:
           type: array
           items:
             type: object
-            required: [requestId, borrowerId, toolName, endDate, daysOverdue]
+            required: [requestId, borrowerId, lenderId, toolName, endDate, daysOverdue, escalate]
+            additionalProperties: false
+            properties:
+              requestId:
+                type: string
+              borrowerId:
+                type: string
+              lenderId:
+                type: string
+              toolName:
+                type: string
+              endDate:
+                type: string
+                format: date
+              daysOverdue:
+                type: integer
+                minimum: 1
+              escalate:
+                type: boolean
+                description: True from the 7th day overdue. n8n then also tells the lender and every admin, once each.
+        adminIds:
+          type: array
+          items:
+            type: string
+          description: Filled only when at least one loan has `escalate`.
+
+    UpcomingLoans:
+      type: object
+      required: [asOf, tomorrow, pickups, returns]
+      properties:
+        asOf:
+          type: string
+          format: date
+        tomorrow:
+          type: string
+          format: date
+        pickups:
+          type: array
+          description: Approved loans that start tomorrow. Both sides get a heads-up.
+          items:
+            type: object
+            required: [requestId, lenderId, borrowerId, toolName, startDate, endDate]
+            additionalProperties: false
+            properties:
+              requestId:
+                type: string
+              lenderId:
+                type: string
+              borrowerId:
+                type: string
+              toolName:
+                type: string
+              startDate:
+                type: string
+                format: date
+              endDate:
+                type: string
+                format: date
+        returns:
+          type: array
+          description: Approved loans due back tomorrow. The borrower gets a heads-up.
+          items:
+            type: object
+            required: [requestId, borrowerId, toolName, endDate]
             additionalProperties: false
             properties:
               requestId:
@@ -502,9 +704,93 @@ components:
               endDate:
                 type: string
                 format: date
-              daysOverdue:
+
+    StaleRequests:
+      type: object
+      required: [asOf, expired, nudges]
+      properties:
+        asOf:
+          type: string
+          format: date
+        expired:
+          type: integer
+          minimum: 0
+          description: Pending requests closed in this call because their start date passed.
+        nudges:
+          type: array
+          description: Requests waiting 48 hours or more for the lender, not nudged yet.
+          items:
+            type: object
+            required: [requestId, lenderId, toolName, startDate, endDate, waitingHours]
+            additionalProperties: false
+            properties:
+              requestId:
+                type: string
+              lenderId:
+                type: string
+              toolName:
+                type: string
+              startDate:
+                type: string
+                format: date
+              endDate:
+                type: string
+                format: date
+              waitingHours:
                 type: integer
-                minimum: 1
+                minimum: 48
+
+    WeeklySummary:
+      type: object
+      required: [from, to, adminIds, stats, quietWorkflows]
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        adminIds:
+          type: array
+          items:
+            type: string
+        stats:
+          type: object
+          required: [newMembers, newListings, newRequests, approved, returned, expired, overdueNow, failedDeliveries, workflowFailures, trustedSuggestions]
+          additionalProperties: false
+          properties:
+            newMembers: { type: integer, minimum: 0 }
+            newListings: { type: integer, minimum: 0 }
+            newRequests: { type: integer, minimum: 0 }
+            approved: { type: integer, minimum: 0 }
+            returned: { type: integer, minimum: 0 }
+            expired: { type: integer, minimum: 0 }
+            overdueNow: { type: integer, minimum: 0 }
+            failedDeliveries: { type: integer, minimum: 0 }
+            workflowFailures: { type: integer, minimum: 0 }
+            trustedSuggestions: { type: integer, minimum: 0 }
+        quietWorkflows:
+          type: array
+          description: Scheduled workflows that haven't reached Convex within their expected interval.
+          items:
+            type: object
+            required: [purpose, label, lastSeenAt]
+            additionalProperties: false
+            properties:
+              purpose: { type: string }
+              label: { type: string }
+              lastSeenAt:
+                type: [integer, "null"]
+                description: Milliseconds since the epoch, or null if it never ran.
+
+    EmailLookupClaim:
+      type: object
+      description: The `recipient` claim for `email.lookup`.
+      required: [userId]
+      additionalProperties: false
+      properties:
+        userId:
+          type: string
 
     RequestEvent:
       type: object
@@ -517,7 +803,8 @@ components:
           description: "`<requestId>:<previousStatus or new>-><status>`. One event per transition."
         type:
           type: string
-          enum: [request.created, request.status_changed]
+          enum: [request.created, request.status_changed, request.message]
+          description: "`request.message`: a new message on the request. The text isn't sent; n8n only tells the other side there's something to read."
         occurredAt:
           type: string
           format: date-time
@@ -536,7 +823,7 @@ components:
                 - type: "null"
             closeReason:
               type: [string, "null"]
-              enum: [declined_by_lender, overlaps_approved_loan, listing_removed, null]
+              enum: [declined_by_lender, overlaps_approved_loan, listing_removed, expired, null]
             toolName:
               type: string
             startDate:

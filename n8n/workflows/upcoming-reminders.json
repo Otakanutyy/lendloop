@@ -1,0 +1,375 @@
+{
+  "id": "lendloopUpcomingReminders",
+  "name": "LendLoop · Upcoming loan reminders",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Upcoming loan reminders\n\nRuns daily at 16:00 UTC, the evening before.\n\n1. Fetch approved loans that start or end tomorrow (signed POST, 3 tries).\n2. **Pick-up tomorrow** goes to both people (`pickup:<request>:<user>`); **due back tomorrow** goes to the borrower (`due:<request>`).\n3. Convex upserts by `dedupeKey`, so a second run the same day creates nothing new. Only newly created notifications go on to the email workflow.\n\nA note that can't be delivered fails the run, and the error workflow reports it in LendLoop.",
+        "height": 420,
+        "width": 460,
+        "color": 7
+      },
+      "id": "c87fe6cf-6c87-52c6-a112-0035ed1055a8",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 16,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "b5d9f7f3-b82d-5ad8-a524-96eefd3b598a",
+      "name": "Every day at 16:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "7a9c3204-5df6-5631-89df-dfe8589d2b02",
+      "name": "Run on demand",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d51103b6-9ed5-5c8a-af5a-a857e2bd3c42",
+              "name": "convexSiteUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "45cdac07-a93f-5e26-9367-b1be61217d50",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'upcoming.list', exp: Math.floor(Date.now() / 1000) + 300 }) }}",
+        "options": {}
+      },
+      "id": "b9dd7b31-88e9-57b6-8df4-cd672ef121fe",
+      "name": "Sign upcoming query",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/upcoming-loans",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cd45464f-c844-52fb-8180-8763378593f6",
+      "name": "Fetch upcoming loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { tomorrow, pickups, returns } = $('Fetch upcoming loans').first().json;\nconst notes = [];\n\nfor (const loan of pickups) {\n  const due =\n    loan.endDate === loan.startDate ? 'It goes back the same day.' : `It goes back on ${loan.endDate}.`;\n  notes.push({\n    dedupeKey: `pickup:${loan.requestId}:${loan.borrowerId}`,\n    userId: loan.borrowerId,\n    requestId: loan.requestId,\n    title: `Pick-up tomorrow: ${loan.toolName}`,\n    body: `You're collecting the ${loan.toolName} tomorrow (${tomorrow}). ${due} Message the lender on the request to agree a time.`,\n  });\n  notes.push({\n    dedupeKey: `pickup:${loan.requestId}:${loan.lenderId}`,\n    userId: loan.lenderId,\n    requestId: loan.requestId,\n    title: `Your ${loan.toolName} goes out tomorrow`,\n    body: `A neighbor collects your ${loan.toolName} tomorrow (${tomorrow}). ${due} Message them on the request to agree a time.`,\n  });\n}\n\n// A one-day loan already says when it goes back in the pick-up note.\nconst pickedUpTomorrow = new Set(pickups.map((loan) => loan.requestId));\nfor (const loan of returns) {\n  if (pickedUpTomorrow.has(loan.requestId)) continue;\n  notes.push({\n    dedupeKey: `due:${loan.requestId}`,\n    userId: loan.borrowerId,\n    requestId: loan.requestId,\n    title: `${loan.toolName} is due back tomorrow`,\n    body: `Please return the ${loan.toolName} by tomorrow (${loan.endDate}). If you need longer, message the lender on the request.`,\n  });\n}\n\nreturn notes.map((note) => ({ json: { ...note, kind: 'heads_up' }, pairedItem: { item: 0 } }));"
+      },
+      "id": "8f7ee516-b9ee-555a-a68b-88abe79a6a13",
+      "name": "Compose heads-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'notification.deliver', exp: Math.floor(Date.now() / 1000) + 300, jti: $json.dedupeKey, notification: { dedupeKey: $json.dedupeKey, userId: $json.userId, kind: $json.kind, requestId: $json.requestId, title: $json.title, body: $json.body } }) }}",
+        "options": {}
+      },
+      "id": "34cc12ab-642b-5c8f-b103-3a552ea02ec8",
+      "name": "Sign heads-up",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
+        }
+      },
+      "id": "34649536-3186-5b7e-85d7-098b2444afdf",
+      "name": "Send in-app heads-up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Email only what this run created. A duplicate was already handled by an earlier run.\nreturn $input.all().flatMap((item, index) =>\n  item.json.status === 'created'\n    ? [{ json: $('Compose heads-ups').itemMatching(index).json, pairedItem: { item: index } }]\n    : [],\n);"
+      },
+      "id": "d5db47ca-eb0d-51cd-b1ec-14e39b6b39eb",
+      "name": "Email new heads-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopSendEmail",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "9f47e8f2-b5d1-51af-b15b-a0d75222490b",
+      "name": "Email (if switched on)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ `${$input.all().length} heads-up notification(s) could not be delivered.` }}"
+      },
+      "id": "44092f1f-20db-5b76-aa40-aa8cc0c36f08",
+      "name": "Fail run",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Every day at 16:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run on demand": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Sign upcoming query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign upcoming query": {
+      "main": [
+        [
+          {
+            "node": "Fetch upcoming loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch upcoming loans": {
+      "main": [
+        [
+          {
+            "node": "Compose heads-ups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose heads-ups": {
+      "main": [
+        [
+          {
+            "node": "Sign heads-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign heads-up": {
+      "main": [
+        [
+          {
+            "node": "Send in-app heads-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send in-app heads-up": {
+      "main": [
+        [
+          {
+            "node": "Email new heads-ups",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email new heads-ups": {
+      "main": [
+        [
+          {
+            "node": "Email (if switched on)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "lendloopErrorHandler",
+    "saveExecutionProgress": false,
+    "executionTimeout": 600
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -11,6 +11,11 @@ type Health = FunctionReturnType<typeof api.admin.automationHealth>;
 type Users = FunctionReturnType<typeof api.admin.users>;
 type Audit = FunctionReturnType<typeof api.admin.auditLog>;
 type Me = NonNullable<FunctionReturnType<typeof api.users.me>>;
+type Thread = FunctionReturnType<typeof api.messages.list>;
+type Bookings = FunctionReturnType<typeof api.tools.bookings>;
+type Areas = FunctionReturnType<typeof api.areas.list>;
+type Suggestions = FunctionReturnType<typeof api.admin.trustedSuggestions>;
+type Photo = ToolsList[number]["photo"];
 
 function isoDay(offset: number): string {
   const date = new Date();
@@ -22,8 +27,9 @@ function isoDay(offset: number): string {
 
 const now = Date.now();
 const minutes = (count: number) => now - count * 60_000;
-const id = <T extends "tools" | "users" | "requests" | "notifications" | "auditLog">(value: string) =>
-  value as Id<T>;
+const id = <T extends "tools" | "users" | "requests" | "notifications" | "auditLog" | "areas" | "messages">(
+  value: string,
+) => value as Id<T>;
 
 const LONG_NAME = "Heavy-duty cordless hammer drill with two 5Ah batteries, side handle and depth stop";
 const LONG_TEXT =
@@ -32,18 +38,88 @@ const LONG_TEXT =
   );
 const LONG_PERSON = "Maximiliana Oyelaran-Featherstonehaugh";
 
-const islam = { _id: id<"users">("u_islam"), name: "Islam", trustedLender: true };
-const dana = { _id: id<"users">("u_dana"), name: "Dana", trustedLender: false };
-const priya = { _id: id<"users">("u_priya"), name: "Priya", trustedLender: true };
-const tom = { _id: id<"users">("u_tom"), name: "Tom", trustedLender: false };
+const islam = { _id: id<"users">("u_islam"), name: "Islam", trustedLender: true, rating: { average: 4.8, count: 6 } };
+const dana = { _id: id<"users">("u_dana"), name: "Dana", trustedLender: false, rating: null };
+const priya = { _id: id<"users">("u_priya"), name: "Priya", trustedLender: true, rating: { average: 5, count: 3 } };
+const tom = { _id: id<"users">("u_tom"), name: "Tom", trustedLender: false, rating: { average: 4.2, count: 5 } };
+
+const AREAS: Areas = [
+  { _id: id<"areas">("a_hillcrest"), name: "Hillcrest", slug: "hillcrest" },
+  { _id: id<"areas">("a_oldtown"), name: "Old Town", slug: "old-town" },
+  { _id: id<"areas">("a_riverside"), name: "Riverside", slug: "riverside" },
+];
 
 export function me(role: "user" | "admin"): Me {
-  return { _id: islam._id, name: islam.name, role, trustedLender: true };
+  return {
+    _id: islam._id,
+    name: islam.name,
+    role,
+    trustedLender: true,
+    areaId: AREAS[2]._id,
+    areaName: AREAS[2].name,
+    emailNotifications: false,
+    signInEmail: "islam@example.com",
+  };
 }
+
+export function areas(): Areas {
+  return AREAS;
+}
+
+/** The same free Unsplash photos the demo seed uses (convex/demo.ts). */
+function unsplash(photoId: string, alt: string, name: string, username: string, slug: string): Photo {
+  return {
+    url: `https://images.unsplash.com/photo-${photoId}`,
+    alt,
+    credit: {
+      name,
+      profileUrl: `https://unsplash.com/@${username}`,
+      photoUrl: `https://unsplash.com/photos/${slug}`,
+    },
+  };
+}
+
+/**
+ * Local test pictures with circles on them, very wide and very tall. In the
+ * 4:3 frame the circles must stay round: cropped, never stretched.
+ */
+function circles(width: number, height: number, alt: string): Photo {
+  const r = Math.min(width, height) * 0.3;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#cfe0d6"/><circle cx="${width / 2}" cy="${height / 2}" r="${r}" fill="#3b4c46"/><circle cx="${width / 2}" cy="${height / 2}" r="${r / 2}" fill="#f2c12e"/></svg>`;
+  return { url: `data:image/svg+xml,${encodeURIComponent(svg)}`, alt, credit: null };
+}
+
+const PHOTOS = {
+  drill: unsplash(
+    "1572981779307-38b8cabb2407",
+    "Yellow and black DeWalt cordless drill",
+    "Syed Hussaini",
+    "syhussaini",
+    "black-and-yellow-dewalt-cordless-drill-MXeDE_yCdHQ",
+  ),
+  ladder: unsplash(
+    "1635082627989-dcd12a107364",
+    "Ladder leaning against a concrete wall under a blue sky",
+    "Nick Page",
+    "nickpage",
+    "a-ladder-leaning-up-against-a-concrete-wall-dDZ1JjQXmlY",
+  ),
+  tent: unsplash(
+    "1571863533956-01c88e79957e",
+    "Orange dome tent pitched in a mountain meadow",
+    "Jesse Gardner",
+    "plasticmind",
+    "orange-outdoor-tent-wTVr4HR4SBI",
+  ),
+  wide: circles(1600, 400, "Very wide test picture"),
+  tall: circles(400, 1600, "Very tall test picture"),
+};
 
 const BASE_TOOLS: ToolsList = [
   {
     _id: id<"tools">("t_drill"),
+    photo: PHOTOS.drill,
+    areaName: "Riverside",
     _creationTime: minutes(9000),
     name: "Cordless drill, 18V",
     category: "power_tools",
@@ -56,6 +132,8 @@ const BASE_TOOLS: ToolsList = [
   },
   {
     _id: id<"tools">("t_ladder"),
+    photo: PHOTOS.ladder,
+    areaName: "Old Town",
     _creationTime: minutes(8000),
     name: "Extension ladder, 6 m",
     category: "ladders",
@@ -68,6 +146,8 @@ const BASE_TOOLS: ToolsList = [
   },
   {
     _id: id<"tools">("t_tent"),
+    photo: PHOTOS.tent,
+    areaName: "Hillcrest",
     _creationTime: minutes(7000),
     name: "Four-person tent",
     category: "camping",
@@ -80,6 +160,8 @@ const BASE_TOOLS: ToolsList = [
   },
   {
     _id: id<"tools">("t_hedge"),
+    photo: PHOTOS.tall,
+    areaName: "Riverside",
     _creationTime: minutes(6000),
     name: "Hedge trimmer",
     category: "garden",
@@ -92,6 +174,8 @@ const BASE_TOOLS: ToolsList = [
   },
   {
     _id: id<"tools">("t_pot"),
+    photo: PHOTOS.wide,
+    areaName: "Riverside",
     _creationTime: minutes(5000),
     name: "Stock pot, 20 L",
     category: "kitchen",
@@ -104,6 +188,8 @@ const BASE_TOOLS: ToolsList = [
   },
   {
     _id: id<"tools">("t_washer"),
+    photo: null,
+    areaName: null,
     _creationTime: minutes(4000),
     name: "Pressure washer",
     category: "cleaning",
@@ -155,6 +241,8 @@ export function myTools(state: "data" | "long"): ToolsMine {
     category: tool.category,
     condition: tool.condition,
     description: tool.description,
+    photo: tool.photo,
+    areaName: tool.areaName,
     availability: tool.availability,
     pendingRequestCount: index === 0 ? 2 : index === 1 ? 1 : 0,
   }));
@@ -173,6 +261,10 @@ function request(
     lender: islam,
     borrower: dana,
     activity: [],
+    myRating: null,
+    canRate: false,
+    messageCount: 0,
+    expired: false,
     ...fields,
   };
 }
@@ -193,7 +285,16 @@ const BASE_REQUESTS: Requests = [
     endDate: isoDay(4),
     message: "Putting up shelves this weekend. Can pick it up Friday evening.",
     borrower: priya,
+    messageCount: 2,
     activity: [sent("Lender notified: New borrow request", 12)],
+  }),
+  request("expired", {
+    status: "pending",
+    toolName: "Stock pot, 20 L",
+    startDate: isoDay(-2),
+    endDate: isoDay(1),
+    borrower: tom,
+    expired: true,
   }),
   request("overdue", {
     status: "approved",
@@ -246,6 +347,26 @@ const BASE_REQUESTS: Requests = [
     startDate: isoDay(-12),
     endDate: isoDay(-10),
     returnedAt: minutes(14000),
+    canRate: true,
+  }),
+  request("rated", {
+    status: "returned",
+    toolName: "Extension ladder, 6 m",
+    startDate: isoDay(-20),
+    endDate: isoDay(-18),
+    borrower: tom,
+    returnedAt: minutes(26000),
+    canRate: true,
+    myRating: 4,
+    messageCount: 3,
+  }),
+  request("lapsed", {
+    status: "declined",
+    closeReason: "expired",
+    toolName: "Pressure washer",
+    startDate: isoDay(-4),
+    endDate: isoDay(-3),
+    decidedAt: minutes(4000),
   }),
   request("declined", {
     status: "declined",
@@ -305,20 +426,51 @@ export function notifications(state: "data" | "long"): Notifications {
       requestId: id<"requests">("r_out"),
       read: true,
     },
+    {
+      _id: id<"notifications">("n4"),
+      _creationTime: minutes(4000),
+      kind: "heads_up",
+      title: "Pick-up tomorrow: Extension ladder, 6 m",
+      body: "You're collecting the Extension ladder, 6 m tomorrow. Message the lender on the request to agree a time.",
+      requestId: id<"requests">("r_out"),
+      read: true,
+    },
+    {
+      _id: id<"notifications">("n5"),
+      _creationTime: minutes(5000),
+      kind: "message",
+      title: "New message about the Cordless drill, 18V",
+      body: "The borrower sent you a message. Open the request to read it and reply.",
+      requestId: id<"requests">("r_pending"),
+      read: true,
+    },
   ];
   if (state !== "long") return base;
   return [{ ...base[0], _id: id<"notifications">("n0"), body: LONG_TEXT.slice(0, 300) }, ...base];
 }
 
 export function health(state: "data" | "long"): Health {
+  const hour = 3_600_000;
   if (state === "data") {
     return {
       outbox: { pending: 0, delivering: 0, failed: 0, skipped: 0 },
       problemDeliveries: [],
       workflowFailures: [],
+      schedules: [
+        { purpose: "overdue.list", label: "Overdue reminders", lastSeenAt: now - 5 * hour, maxSilenceHours: 26 },
+        { purpose: "upcoming.list", label: "Upcoming loan reminders", lastSeenAt: now - 22 * hour, maxSilenceHours: 26 },
+        { purpose: "stale.process", label: "Stale requests", lastSeenAt: now - 2 * hour, maxSilenceHours: 8 },
+        { purpose: "summary.weekly", label: "Weekly admin summary", lastSeenAt: now - 50 * hour, maxSilenceHours: 170 },
+      ],
     };
   }
   return {
+    schedules: [
+      { purpose: "overdue.list", label: "Overdue reminders", lastSeenAt: now - 40 * hour, maxSilenceHours: 26 },
+      { purpose: "upcoming.list", label: "Upcoming loan reminders", lastSeenAt: null, maxSilenceHours: 26 },
+      { purpose: "stale.process", label: "Stale requests", lastSeenAt: now - 2 * hour, maxSilenceHours: 8 },
+      { purpose: "summary.weekly", label: "Weekly admin summary", lastSeenAt: null, maxSilenceHours: 170 },
+    ],
     outbox: { pending: 1, delivering: 0, failed: 2, skipped: 1 },
     problemDeliveries: [
       {
@@ -383,4 +535,34 @@ export function audit(): Audit {
       detail: "admin (ADMIN_EMAILS bootstrap)",
     },
   ];
+}
+
+export function thread(state: "data" | "long", requestId: string): Thread {
+  const message = (key: string, ago: number, mine: boolean, body: string) => ({
+    _id: id<"messages">(`m_${requestId}_${key}`),
+    _creationTime: minutes(ago),
+    author: mine ? islam : priya,
+    body,
+    mine,
+  });
+  const base = [
+    message("1", 40, false, "Hi! Could I pick it up Friday around 6?"),
+    message("2", 25, true, "Friday at 6 works. I'm at number 14, ring the side gate."),
+  ];
+  const messages =
+    state === "long" ? [...base, message("3", 5, false, LONG_TEXT.slice(0, 480)), message("4", 1, true, "👍")] : base;
+  return { messages, canSend: requestId !== "r_lapsed" && requestId !== "r_declined" };
+}
+
+export function bookings(): Bookings {
+  return [
+    { startDate: isoDay(4), endDate: isoDay(6) },
+    { startDate: isoDay(12), endDate: isoDay(12) },
+  ];
+}
+
+export function trustedSuggestions(state: "data" | "long"): Suggestions {
+  const base: Suggestions = [{ userId: tom._id, name: tom.name, average: 4.7, count: 3 }];
+  if (state !== "long") return base;
+  return [...base, { userId: id<"users">("u_long"), name: LONG_PERSON, average: 4.5, count: 12 }];
 }

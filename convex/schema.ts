@@ -17,13 +17,35 @@ import {
   requestEventPayloadValidator,
 } from "./model/events";
 
+/** A listing photo: uploaded to Convex storage, or a credited Unsplash photo (demo data). */
+export const photoValidator = v.union(
+  v.object({ kind: v.literal("upload"), storageId: v.id("_storage") }),
+  v.object({
+    kind: v.literal("stock"),
+    url: v.string(),
+    alt: v.string(),
+    credit: v.object({ name: v.string(), profileUrl: v.string(), photoUrl: v.string() }),
+  }),
+);
+
 export default defineSchema({
   users: defineTable({
     tokenIdentifier: v.string(),
     name: v.string(),
     role: roleValidator,
     trustedLender: v.boolean(),
-  }).index("by_tokenIdentifier", ["tokenIdentifier"]),
+    areaId: v.optional(v.id("areas")),
+    /** Stored only while email notifications are switched on. */
+    email: v.optional(v.string()),
+    demo: v.optional(v.boolean()),
+  })
+    .index("by_tokenIdentifier", ["tokenIdentifier"])
+    .index("by_role", ["role"]),
+
+  areas: defineTable({
+    name: v.string(),
+    slug: v.string(),
+  }).index("by_slug", ["slug"]),
 
   tools: defineTable({
     ownerId: v.id("users"),
@@ -34,9 +56,13 @@ export default defineSchema({
     status: toolStatusValidator,
     removedAt: v.optional(v.number()),
     removedBy: v.optional(v.id("users")),
+    photo: v.optional(photoValidator),
+    /** Copied from the owner, so a neighborhood's tools can be listed with one index. */
+    areaId: v.optional(v.id("areas")),
   })
     .index("by_status", ["status"])
     .index("by_status_category", ["status", "category"])
+    .index("by_status_area", ["status", "areaId"])
     .index("by_owner_status", ["ownerId", "status"]),
 
   requests: defineTable({
@@ -56,7 +82,25 @@ export default defineSchema({
     .index("by_lender", ["lenderId"])
     .index("by_borrower", ["borrowerId"])
     .index("by_borrower_status", ["borrowerId", "status"])
-    .index("by_status_endDate", ["status", "endDate"]),
+    .index("by_status_endDate", ["status", "endDate"])
+    .index("by_status_startDate", ["status", "startDate"]),
+
+  messages: defineTable({
+    requestId: v.id("requests"),
+    authorId: v.id("users"),
+    body: v.string(),
+  }).index("by_request", ["requestId"]),
+
+  ratings: defineTable({
+    requestId: v.id("requests"),
+    raterId: v.id("users"),
+    rateeId: v.id("users"),
+    /** The role the rated person had in this loan. */
+    rateeRole: literals("lender", "borrower"),
+    stars: v.number(),
+  })
+    .index("by_request_rater", ["requestId", "raterId"])
+    .index("by_ratee", ["rateeId"]),
 
   notifications: defineTable({
     userId: v.id("users"),
@@ -109,6 +153,12 @@ export default defineSchema({
     executionUrl: v.optional(v.string()),
   }).index("by_executionId", ["executionId"]),
 
+  /** When each signed n8n call last succeeded, to notice a workflow that stopped running. */
+  automationHeartbeats: defineTable({
+    purpose: v.string(),
+    lastSeenAt: v.number(),
+  }).index("by_purpose", ["purpose"]),
+
   auditLog: defineTable({
     actorId: v.union(v.id("users"), v.null()),
     action: literals(
@@ -116,6 +166,8 @@ export default defineSchema({
       "user.trusted_lender_set",
       "user.role_set",
       "delivery.retried",
+      "area.created",
+      "demo.seeded",
     ),
     targetId: v.string(),
     detail: v.string(),

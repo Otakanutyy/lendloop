@@ -246,11 +246,14 @@ describe("n8n → Convex signed endpoints", () => {
         {
           requestId,
           borrowerId: world.ids.bob,
+          lenderId: world.ids.alice,
           toolName: "Cordless drill",
           endDate: "2026-06-02",
           daysOverdue: 3,
+          escalate: false,
         },
       ],
+      adminIds: [],
     });
 
     const report = async (status: "sent" | "failed", error?: string) =>

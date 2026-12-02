@@ -5,6 +5,8 @@ import { requestStatusValidator, roleValidator } from "./model/domain";
 import { appError } from "./model/errors";
 import { outboxStatusValidator, type OutboxStatus } from "./model/events";
 import { parseIsoDate } from "./model/validation";
+import { HEARTBEAT_EXPECTATIONS } from "./model/automationApi";
+import { trustedSuggestions as findTrustedSuggestions } from "./model/ratings";
 import { loadPeople, personFrom, requestViewValidator, toRequestViews } from "./model/views";
 
 const PAGE = 200;
@@ -23,7 +25,7 @@ export const loans = adminQuery({
             .withIndex("by_status_endDate", (q) => q.eq("status", status))
             .order("desc")
             .take(PAGE);
-    return await toRequestViews(ctx, requests, today);
+    return await toRequestViews(ctx, requests, today, ctx.viewer._id);
   },
 });
 
@@ -111,6 +113,15 @@ export const automationHealth = adminQuery({
         reportedAt: v.number(),
       }),
     ),
+    /** When each scheduled n8n workflow last reached Convex. */
+    schedules: v.array(
+      v.object({
+        purpose: v.string(),
+        label: v.string(),
+        lastSeenAt: v.union(v.number(), v.null()),
+        maxSilenceHours: v.number(),
+      }),
+    ),
   }),
   handler: async (ctx) => {
     const countWith = async (status: OutboxStatus) =>
@@ -140,7 +151,26 @@ export const automationHealth = adminQuery({
       .flat()
       .filter((row) => row.status !== "pending" || row.attempts > 0);
     const failures = await ctx.db.query("automationFailures").order("desc").take(10);
+    const schedules = await Promise.all(
+      Object.entries(HEARTBEAT_EXPECTATIONS).flatMap(([purpose, expectation]) =>
+        expectation === undefined
+          ? []
+          : [
+              ctx.db
+                .query("automationHeartbeats")
+                .withIndex("by_purpose", (q) => q.eq("purpose", purpose))
+                .unique()
+                .then((beat) => ({
+                  purpose,
+                  label: expectation.label,
+                  lastSeenAt: beat?.lastSeenAt ?? null,
+                  maxSilenceHours: expectation.maxSilenceHours,
+                })),
+            ],
+      ),
+    );
     return {
+      schedules,
       outbox: { pending, delivering, failed, skipped },
       problemDeliveries: problems.map((row) => ({
         eventId: row.eventId,
@@ -216,4 +246,17 @@ export const auditLog = adminQuery({
       detail: entry.detail,
     }));
   },
+});
+
+export const trustedSuggestions = adminQuery({
+  args: {},
+  returns: v.array(
+    v.object({
+      userId: v.id("users"),
+      name: v.string(),
+      average: v.number(),
+      count: v.number(),
+    }),
+  ),
+  handler: async (ctx) => await findTrustedSuggestions(ctx),
 });

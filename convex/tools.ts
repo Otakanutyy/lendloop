@@ -1,6 +1,6 @@
 import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
-import { query, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { userMutation, userQuery } from "./model/auth";
 import { availabilityOf } from "./model/availability";
 import {
@@ -16,13 +16,27 @@ import { closePendingRequest } from "./model/requestLifecycle";
 import { parseIsoDate, requiredText } from "./model/validation";
 import {
   availabilityValidator,
+  loadAreaNames,
   loadPeople,
   personFrom,
   personValidator,
+  photoView,
   toolFieldsValidator,
 } from "./model/views";
 
-async function activeTools(ctx: QueryCtx, category: Category | undefined) {
+async function activeTools(
+  ctx: QueryCtx,
+  category: Category | undefined,
+  areaId?: Id<"areas">,
+) {
+  if (areaId !== undefined) {
+    const inArea = await ctx.db
+      .query("tools")
+      .withIndex("by_status_area", (q) => q.eq("status", "active").eq("areaId", areaId))
+      .order("desc")
+      .take(LIMITS.listPageSize);
+    return category === undefined ? inArea : inArea.filter((tool) => tool.category === category);
+  }
   const tools =
     category === undefined
       ? ctx.db.query("tools").withIndex("by_status", (q) => q.eq("status", "active"))
@@ -54,7 +68,12 @@ export const listAvailablePublic = query({
 });
 
 export const list = userQuery({
-  args: { today: v.string(), category: v.optional(categoryValidator) },
+  args: {
+    today: v.string(),
+    category: v.optional(categoryValidator),
+    /** Only tools in this neighborhood. */
+    areaId: v.optional(v.id("areas")),
+  },
   returns: v.array(
     v.object({
       ...toolFieldsValidator,
@@ -67,7 +86,7 @@ export const list = userQuery({
   handler: async (ctx, args) => {
     const today = parseIsoDate(args.today, "Today");
     const [tools, loansByTool, myPending] = await Promise.all([
-      activeTools(ctx, args.category),
+      activeTools(ctx, args.category, args.areaId),
       approvedLoansByTool(ctx),
       ctx.db
         .query("requests")
@@ -76,18 +95,24 @@ export const list = userQuery({
         )
         .take(LIMITS.maxPendingRequestsPerUser),
     ]);
-    const owners = await loadPeople(
-      ctx,
-      tools.map((tool) => tool.ownerId),
-    );
+    const [owners, areaNames, photos] = await Promise.all([
+      loadPeople(
+        ctx,
+        tools.map((tool) => tool.ownerId),
+      ),
+      loadAreaNames(ctx, tools),
+      Promise.all(tools.map((tool) => photoView(ctx, tool))),
+    ]);
     const pendingByTool = new Map(myPending.map((request) => [request.toolId, request._id]));
-    return tools.map((tool) => ({
+    return tools.map((tool, index) => ({
       _id: tool._id,
       _creationTime: tool._creationTime,
       name: tool.name,
       category: tool.category,
       condition: tool.condition,
       description: tool.description,
+      photo: photos[index],
+      areaName: tool.areaId ? (areaNames.get(tool.areaId) ?? null) : null,
       owner: personFrom(owners, tool.ownerId),
       isMine: tool.ownerId === ctx.viewer._id,
       availability: availabilityOf(loansByTool.get(tool._id) ?? [], today),
@@ -114,9 +139,10 @@ export const mine = userQuery({
       )
       .order("desc")
       .take(LIMITS.maxActiveListingsPerUser);
+    const areaNames = await loadAreaNames(ctx, tools);
     return await Promise.all(
       tools.map(async (tool) => {
-        const [loans, pending] = await Promise.all([
+        const [loans, pending, photo] = await Promise.all([
           approvedLoansForTool(ctx, tool._id),
           ctx.db
             .query("requests")
@@ -124,6 +150,7 @@ export const mine = userQuery({
               q.eq("toolId", tool._id).eq("status", "pending"),
             )
             .take(100),
+          photoView(ctx, tool),
         ]);
         return {
           _id: tool._id,
@@ -132,6 +159,8 @@ export const mine = userQuery({
           category: tool.category,
           condition: tool.condition,
           description: tool.description,
+          photo,
+          areaName: tool.areaId ? (areaNames.get(tool.areaId) ?? null) : null,
           availability: availabilityOf(loans, today),
           pendingRequestCount: pending.length,
         };
@@ -145,13 +174,45 @@ const toolInput = {
   category: categoryValidator,
   condition: conditionValidator,
   description: v.string(),
+  /** A file from generatePhotoUploadUrl. On update, null removes the photo and leaving it out keeps it. */
+  photoStorageId: v.optional(v.union(v.id("_storage"), v.null())),
 };
+
+export const generatePhotoUploadUrl = userMutation({
+  args: {},
+  returns: v.string(),
+  handler: async (ctx) => await ctx.storage.generateUploadUrl(),
+});
+
+const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+/**
+ * Checks an uploaded file is an image of an allowed size. A rejected file is
+ * left for sweepOrphanPhotos: deleting it here would be rolled back with the
+ * failed mutation.
+ */
+async function acceptPhoto(ctx: MutationCtx, storageId: Id<"_storage">) {
+  const file = await ctx.db.system.get(storageId);
+  if (file === null) throw appError("INVALID_INPUT", "The photo didn't finish uploading. Try again.");
+  if (!PHOTO_TYPES.has(file.contentType ?? "")) {
+    throw appError("INVALID_INPUT", "Use a JPEG, PNG or WebP photo.");
+  }
+  if (file.size > LIMITS.photoMaxBytes) {
+    throw appError("INVALID_INPUT", "The photo is larger than 5 MB.");
+  }
+  return { kind: "upload" as const, storageId };
+}
+
+async function dropUploadedPhoto(ctx: MutationCtx, tool: Doc<"tools">) {
+  if (tool.photo?.kind === "upload") await ctx.storage.delete(tool.photo.storageId);
+}
 
 function cleanToolInput(args: {
   name: string;
   category: Category;
   condition: Doc<"tools">["condition"];
   description: string;
+  photoStorageId?: Id<"_storage"> | null;
 }) {
   return {
     name: requiredText(args.name, "Name", LIMITS.toolNameMax),
@@ -177,10 +238,13 @@ export const create = userMutation({
         `You can list up to ${LIMITS.maxActiveListingsPerUser} tools.`,
       );
     }
+    const photo = args.photoStorageId ? await acceptPhoto(ctx, args.photoStorageId) : undefined;
     return await ctx.db.insert("tools", {
       ...cleanToolInput(args),
       ownerId: ctx.viewer._id,
       status: "active",
+      areaId: ctx.viewer.areaId,
+      photo,
     });
   },
 });
@@ -196,7 +260,15 @@ export const update = userMutation({
     if (!canEditTool(ctx.viewer, tool)) {
       throw appError("FORBIDDEN", "You can only edit your own listings.");
     }
-    await ctx.db.patch(toolId, cleanToolInput(fields));
+    const { photoStorageId, ...rest } = fields;
+    const cleaned = cleanToolInput(rest);
+    if (photoStorageId === undefined) {
+      await ctx.db.patch(toolId, cleaned);
+      return null;
+    }
+    const photo = photoStorageId === null ? undefined : await acceptPhoto(ctx, photoStorageId);
+    await dropUploadedPhoto(ctx, tool);
+    await ctx.db.patch(toolId, { ...cleaned, photo });
     return null;
   },
 });
@@ -223,10 +295,12 @@ export const remove = userMutation({
       }
     }
 
+    await dropUploadedPhoto(ctx, tool);
     await ctx.db.patch(toolId, {
       status: "removed",
       removedAt: Date.now(),
       removedBy: ctx.viewer._id,
+      photo: undefined,
     });
 
     const pending = await ctx.db
@@ -246,5 +320,47 @@ export const remove = userMutation({
       });
     }
     return null;
+  },
+});
+
+/** Booked date ranges for a tool from today on, for the calendar in the borrow form. Dates only. */
+export const bookings = userQuery({
+  args: { toolId: v.id("tools"), today: v.string() },
+  returns: v.array(v.object({ startDate: v.string(), endDate: v.string() })),
+  handler: async (ctx, args) => {
+    const today = parseIsoDate(args.today, "Today");
+    const loans = await approvedLoansForTool(ctx, args.toolId);
+    return loans
+      .filter((loan) => loan.endDate >= today)
+      .map((loan) => ({ startDate: loan.startDate, endDate: loan.endDate }))
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  },
+});
+
+const ORPHAN_GRACE_MS = 60 * 60 * 1000;
+const ORPHAN_SCAN = 1000;
+
+/**
+ * Daily. Deletes uploaded files no listing points to: rejected uploads, and
+ * photos picked in a form that was then cancelled. Files younger than an
+ * hour are left alone, since their form may still be open.
+ */
+export const sweepOrphanPhotos = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const cutoff = Date.now() - ORPHAN_GRACE_MS;
+    const files = await ctx.db.system.query("_storage").take(ORPHAN_SCAN);
+    const tools = await ctx.db.query("tools").take(ORPHAN_SCAN * 5);
+    const inUse = new Set(
+      tools.flatMap((tool) => (tool.photo?.kind === "upload" ? [tool.photo.storageId] : [])),
+    );
+    let deleted = 0;
+    for (const file of files) {
+      if (file._creationTime > cutoff || inUse.has(file._id)) continue;
+      await ctx.storage.delete(file._id);
+      deleted += 1;
+    }
+    return deleted;
   },
 });

@@ -1,0 +1,313 @@
+{
+  "id": "lendloopSendEmail",
+  "name": "LendLoop · Email",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Email\n\nOther LendLoop workflows call this after they create an in-app notification. It never stores addresses.\n\n1. **Prepare emails** stops here when email is not set up (`LENDLOOP_EMAIL_FROM` and `LENDLOOP_EMAIL_API_KEY` on the n8n service).\n2. Ask Convex for the member's address (signed, purpose `email.lookup`). Convex only answers for members who switched email on in Settings; everyone else is dropped by **Has an address?**.\n3. Send through the Resend API. `Idempotency-Key` = the notification's `dedupeKey`, so a retry within 24 h never sends twice.\n\nA send that still fails after 3 tries fails the run, and the error workflow reports it on the LendLoop admin page. Successful runs are not saved, so addresses don't stay in n8n.",
+        "height": 460,
+        "width": 460,
+        "color": 7
+      },
+      "id": "f8312947-8342-51d9-853c-ff550e171183",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "97866fc8-d69d-50b9-bcd8-bfd6a2f4e23f",
+      "name": "From another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "bacc91fc-7da8-5374-9068-933a1969b2a5",
+              "name": "convexSiteUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            },
+            {
+              "id": "d376f43f-3667-5019-965e-51ffcb865363",
+              "name": "emailFrom",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "cdef708b-d363-5c82-8b2b-047493336943",
+              "name": "emailApiUrl",
+              "value": "https://api.resend.com/emails",
+              "type": "string"
+            },
+            {
+              "id": "5fc8950b-90f2-5dfd-af0a-e028c0bf74e8",
+              "name": "appUrl",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "2bf57bd4-a9c7-5857-9d45-e95e3520ffbd",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const config = $('Config').first().json;\n// Email stays off until LENDLOOP_EMAIL_FROM and LENDLOOP_EMAIL_API_KEY are set on the n8n service.\nif (!config.emailFrom) return [];\n\nconst footer = [\n  config.appUrl ? `Open LendLoop: ${config.appUrl}` : null,\n  'You get these emails because you switched on email notifications. Switch them off in LendLoop under Settings.',\n]\n  .filter(Boolean)\n  .join('\\n');\n\nreturn $('From another workflow')\n  .all()\n  .filter(({ json }) => json.userId && json.dedupeKey && json.title && json.body)\n  .map(({ json }) => ({\n    json: {\n      userId: json.userId,\n      dedupeKey: json.dedupeKey,\n      subject: json.title,\n      text: `${json.body}\\n\\n${footer}`,\n    },\n    pairedItem: { item: 0 },\n  }));"
+      },
+      "id": "00d2184b-db5e-50ef-a537-28345077d54c",
+      "name": "Prepare emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'email.lookup', exp: Math.floor(Date.now() / 1000) + 300, recipient: { userId: $json.userId } }) }}",
+        "options": {}
+      },
+      "id": "86fe7bd6-7cf8-56ed-a71e-eeb2a4785983",
+      "name": "Sign address lookup",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/email-recipient",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
+        }
+      },
+      "id": "94e0999b-2b54-5cbd-868c-20a47e03e708",
+      "name": "Look up address",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "129b0076-ab36-5391-baaa-de71c0af7b46",
+              "leftValue": "={{ $json.email ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bd8674fa-7600-5370-9042-5dd66b84b9e7",
+      "name": "Has an address?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.emailApiUrl }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $('Prepare emails').item.json.dedupeKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from: $('Config').first().json.emailFrom, to: [$json.email], subject: $('Prepare emails').item.json.subject, text: $('Prepare emails').item.json.text }) }}",
+        "options": {
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "99da3d38-da24-51f4-8442-0f39d3c032e5",
+      "name": "Send email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "lendloopEmailApi",
+          "name": "LendLoop · Email API (Resend)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "From another workflow": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Prepare emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare emails": {
+      "main": [
+        [
+          {
+            "node": "Sign address lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign address lookup": {
+      "main": [
+        [
+          {
+            "node": "Look up address",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look up address": {
+      "main": [
+        [
+          {
+            "node": "Has an address?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has an address?": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true,
+    "timezone": "UTC",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "lendloopErrorHandler",
+    "saveExecutionProgress": false,
+    "executionTimeout": 300
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

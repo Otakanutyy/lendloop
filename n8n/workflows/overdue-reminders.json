@@ -5,8 +5,8 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Overdue reminders\n\nRuns daily at 09:00 UTC. **Run on demand** lets an admin start it from the CLI (`n8n execute --id=lendloopOverdueReminders`) or another workflow.\n\n1. Fetch overdue loans from Convex (signed POST, 3 tries).\n2. Send each borrower an in-app reminder (`dedupeKey = reminder:<loan>:<date>`).\n3. Write the reminder status back to Convex. Convex upserts by the same key, so a re-run on the same day never double-sends; loans already reminded today are not returned by step 1.\n\nA failed reminder is recorded as `failed`, then **Fail run** marks the execution as failed so the error workflow reports it in the LendLoop admin page.",
-        "height": 400,
+        "content": "## Overdue reminders\n\nRuns daily at 09:00 UTC. **Run on demand** lets an admin start it from the CLI (`n8n execute --id=lendloopOverdueReminders`) or another workflow.\n\n1. Fetch overdue loans from Convex (signed POST, 3 tries).\n2. Send each borrower an in-app reminder (`dedupeKey = reminder:<loan>:<date>`); new ones also go to the email workflow.\n3. Write the reminder status back to Convex. Convex upserts by the same key, so a re-run on the same day never double-sends; loans already reminded today are not returned by step 1.\n4. From the 7th day overdue, the lender and every admin get one escalation (`escalation:<loan>:<user>`). This branch runs after the reminders.\n\nA failed reminder is recorded as `failed`, then **Fail run** marks the execution as failed so the error workflow reports it in the LendLoop admin page.",
+        "height": 520,
         "width": 460,
         "color": 7
       },
@@ -337,6 +337,146 @@
         2420,
         420
       ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Email only what this run created. A duplicate was already handled by an earlier run.\nreturn $input.all().flatMap((item, index) =>\n  item.json.status === 'created'\n    ? [{ json: $('Compose reminder').itemMatching(index).json, pairedItem: { item: index } }]\n    : [],\n);"
+      },
+      "id": "a953e012-3f6a-5cc4-b103-156a13c31f96",
+      "name": "Email new reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopSendEmail",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "0dcdf50d-af26-5168-9caa-1aac4aa4d0d5",
+      "name": "Email reminders",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { loans, adminIds } = $('Fetch overdue loans').first().json;\nconst notes = [];\n\nfor (const loan of loans.filter((l) => l.escalate)) {\n  const late = `${loan.daysOverdue} days`;\n  const admins = adminIds.filter((id) => id !== loan.lenderId && id !== loan.borrowerId);\n  notes.push({\n    dedupeKey: `escalation:${loan.requestId}:${loan.lenderId}`,\n    userId: loan.lenderId,\n    requestId: loan.requestId,\n    title: `Your ${loan.toolName} is ${late} overdue`,\n    body: `It was due back on ${loan.endDate}. The borrower gets a reminder every day${admins.length > 0 ? ' and the admins have been told' : ''}. Message them on the request.`,\n  });\n  for (const adminId of admins) {\n    notes.push({\n      dedupeKey: `escalation:${loan.requestId}:${adminId}`,\n      userId: adminId,\n      requestId: loan.requestId,\n      title: `${loan.toolName} is ${late} overdue`,\n      body: `A loan was due back on ${loan.endDate}. The borrower is reminded daily and the lender has been told. Check in with them if it isn't back soon.`,\n    });\n  }\n}\n\nreturn notes.map((note) => ({ json: { ...note, kind: 'escalation' }, pairedItem: { item: 0 } }));"
+      },
+      "id": "a76c0fd3-89bd-5ec7-ab58-64d861248669",
+      "name": "Compose escalations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'notification.deliver', exp: Math.floor(Date.now() / 1000) + 300, jti: $json.dedupeKey, notification: { dedupeKey: $json.dedupeKey, userId: $json.userId, kind: $json.kind, requestId: $json.requestId, title: $json.title, body: $json.body } }) }}",
+        "options": {}
+      },
+      "id": "fa43c6ea-76b7-5e92-9164-e49007c07156",
+      "name": "Sign escalation",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        640
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
+        }
+      },
+      "id": "4252ef2e-8a29-5dab-baaf-d500e5aed7f2",
+      "name": "Send escalation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        640
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Email only what this run created. A duplicate was already handled by an earlier run.\nreturn $input.all().flatMap((item, index) =>\n  item.json.status === 'created'\n    ? [{ json: $('Compose escalations').itemMatching(index).json, pairedItem: { item: index } }]\n    : [],\n);"
+      },
+      "id": "45bea0e0-7a02-5a59-b135-ab36ecd0f234",
+      "name": "Email new escalations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopSendEmail",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "6b2b0656-4aee-5234-8431-b6e4fbd31191",
+      "name": "Email escalations",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1980,
+        640
+      ]
     }
   ],
   "connections": {
@@ -378,6 +518,11 @@
         [
           {
             "node": "One item per loan",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Compose escalations",
             "type": "main",
             "index": 0
           }
@@ -422,6 +567,11 @@
         [
           {
             "node": "Sign status: sent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email new reminders",
             "type": "main",
             "index": 0
           }
@@ -473,6 +623,61 @@
         [
           {
             "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email new reminders": {
+      "main": [
+        [
+          {
+            "node": "Email reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose escalations": {
+      "main": [
+        [
+          {
+            "node": "Sign escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign escalation": {
+      "main": [
+        [
+          {
+            "node": "Send escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send escalation": {
+      "main": [
+        [
+          {
+            "node": "Email new escalations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email new escalations": {
+      "main": [
+        [
+          {
+            "node": "Email escalations",
             "type": "main",
             "index": 0
           }

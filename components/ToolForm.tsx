@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { ImagePlus, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   CATEGORIES,
   CATEGORY_LABELS,
@@ -10,6 +11,9 @@ import {
   type Category,
   type Condition,
 } from "@/convex/model/domain";
+import type { PhotoView } from "@/convex/model/views";
+import { PHOTO_UPLOAD, photoFileProblem } from "@/lib/photos";
+import { ToolPhoto } from "./ToolPhoto";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Field, FormError } from "./ui/Field";
@@ -22,18 +26,23 @@ export type ToolDraft = {
   description: string;
 };
 
+/** undefined keeps the current photo, null removes it, a File replaces it. */
+export type PhotoChange = File | null | undefined;
+
 const EMPTY: ToolDraft = { name: "", category: "power_tools", condition: "good", description: "" };
 
 /** Add or edit a listing in a dialog. `initial` switches it to edit mode. */
 export function ToolFormDialog({
   open,
   initial,
+  initialPhoto = null,
   onSubmit,
   onClose,
 }: {
   open: boolean;
   initial?: ToolDraft;
-  onSubmit: (draft: ToolDraft) => Promise<unknown>;
+  initialPhoto?: PhotoView;
+  onSubmit: (draft: ToolDraft, photo: PhotoChange) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -46,11 +55,18 @@ export function ToolFormDialog({
       description={
         initial
           ? "Changes show up for neighbors right away."
-          : "Neighbors see the name, category, condition and description. The public page shows only the name."
+          : "Neighbors see the photo, name, category, condition and description. The public page shows only the name and category."
       }
     >
       {open ? (
-        <ToolForm initial={initial ?? EMPTY} editing={initial !== undefined} onSubmit={onSubmit} onCancel={onClose} onPendingChange={setPending} />
+        <ToolForm
+          initial={initial ?? EMPTY}
+          initialPhoto={initialPhoto}
+          editing={initial !== undefined}
+          onSubmit={onSubmit}
+          onCancel={onClose}
+          onPendingChange={setPending}
+        />
       ) : null}
     </Dialog>
   );
@@ -58,22 +74,25 @@ export function ToolFormDialog({
 
 function ToolForm({
   initial,
+  initialPhoto,
   editing,
   onSubmit,
   onCancel,
   onPendingChange,
 }: {
   initial: ToolDraft;
+  initialPhoto: PhotoView;
   editing: boolean;
-  onSubmit: (draft: ToolDraft) => Promise<unknown>;
+  onSubmit: (draft: ToolDraft, photo: PhotoChange) => Promise<unknown>;
   onCancel: () => void;
   onPendingChange: (pending: boolean) => void;
 }) {
   const [draft, setDraft] = useState<ToolDraft>(initial);
-  const save = useAction(async (next: ToolDraft) => {
+  const [photo, setPhoto] = useState<PhotoChange>(undefined);
+  const save = useAction(async (next: ToolDraft, change: PhotoChange) => {
     onPendingChange(true);
     try {
-      await onSubmit(next);
+      await onSubmit(next, change);
     } finally {
       onPendingChange(false);
     }
@@ -81,11 +100,19 @@ function ToolForm({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    await save.execute({ ...draft, name: draft.name.trim(), description: draft.description.trim() });
+    await save.execute({ ...draft, name: draft.name.trim(), description: draft.description.trim() }, photo);
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      <PhotoPicker
+        category={draft.category}
+        name={draft.name}
+        current={initialPhoto}
+        change={photo}
+        onChange={setPhoto}
+        disabled={save.pending}
+      />
       <Field label="Tool name" counter={{ value: draft.name.length, max: LIMITS.toolNameMax }}>
         {(control) => (
           <input
@@ -174,5 +201,106 @@ function ToolForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The chosen photo, previewed in the same 4:3 crop the board uses. */
+function PhotoPicker({
+  category,
+  name,
+  current,
+  change,
+  onChange,
+  disabled,
+}: {
+  category: Category;
+  name: string;
+  current: PhotoView;
+  change: PhotoChange;
+  onChange: (change: PhotoChange) => void;
+  disabled: boolean;
+}) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ file: File; url: string } | null>(null);
+
+  // Free the previous preview's memory when it's replaced, and on close.
+  useEffect(() => {
+    if (preview === null) return;
+    return () => URL.revokeObjectURL(preview.url);
+  }, [preview]);
+
+  const shown: PhotoView =
+    change instanceof File
+      ? preview?.file === change
+        ? { url: preview.url, alt: `New photo of ${name || "the tool"}`, credit: null }
+        : null
+      : change === null
+        ? null
+        : current;
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-[12rem_1fr] sm:items-start">
+      <div className="w-48 max-w-full">
+        <ToolPhoto photo={shown} category={category} sizes="12rem" priority />
+      </div>
+      <div className="min-w-0">
+        <p className="text-sm font-semibold" id={`${id}-label`}>
+          Photo
+        </p>
+        <p id={`${id}-hint`} className="mt-1 text-sm text-muted">
+          Optional. JPEG, PNG or WebP up to {PHOTO_UPLOAD.maxBytes / 1024 / 1024} MB. The board crops it to 4:3 as
+          shown, so keep the tool in the middle.
+        </p>
+        <input
+          ref={input}
+          id={id}
+          type="file"
+          accept={PHOTO_UPLOAD.accept}
+          className="sr-only"
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-hint`}
+          tabIndex={-1}
+          disabled={disabled}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            const reason = photoFileProblem(file);
+            setProblem(reason);
+            if (reason === null) {
+              setPreview({ file, url: URL.createObjectURL(file) });
+              onChange(file);
+            }
+          }}
+        />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" disabled={disabled} onClick={() => input.current?.click()}>
+            <ImagePlus aria-hidden className="size-4" />
+            {shown ? "Replace photo" : "Add a photo"}
+          </Button>
+          {shown ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              onClick={() => {
+                setProblem(null);
+                onChange(current === null ? undefined : null);
+              }}
+            >
+              <Trash2 aria-hidden className="size-4" />
+              Remove photo
+            </Button>
+          ) : null}
+        </div>
+        {problem ? (
+          <p role="alert" className="mt-2 text-sm font-medium text-alert">
+            {problem}
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }

@@ -15,6 +15,7 @@ import { EmptyState, PageHeader, SectionBoundary, useAction } from "@/components
 import { useToast } from "@/components/ui/Toast";
 import { api } from "@/convex/_generated/api";
 import { LIMITS } from "@/convex/model/domain";
+import { usePhotoUpload } from "@/lib/usePhotoUpload";
 import { useToday } from "@/lib/useToday";
 
 type MyTool = FunctionReturnType<typeof api.tools.mine>[number];
@@ -25,6 +26,7 @@ export function ListingsView() {
   const params = useSearchParams();
   const toast = useToast();
   const createTool = useMutation(api.tools.create);
+  const uploadPhoto = usePhotoUpload();
   const adding = params.get("new") === "1";
 
   function setAdding(open: boolean) {
@@ -35,7 +37,7 @@ export function ListingsView() {
     <>
       <PageHeader
         title="My listings"
-        lead="The tools you lend. Neighbors see the name, category, condition and description."
+        lead="The tools you lend. Neighbors see the photo, name, category, condition and description."
         action={
           <Button onClick={() => setAdding(true)}>
             <Plus aria-hidden className="size-5" />
@@ -51,8 +53,9 @@ export function ListingsView() {
       <ToolFormDialog
         open={adding}
         onClose={() => setAdding(false)}
-        onSubmit={async (draft) => {
-          await createTool(draft);
+        onSubmit={async (draft, photo) => {
+          const photoStorageId = (await uploadPhoto(photo)) ?? undefined;
+          await createTool({ ...draft, photoStorageId });
           toast.show(`“${draft.name}” is on the board.`);
           setAdding(false);
         }}
@@ -67,6 +70,7 @@ function MyTools({ onAdd }: { onAdd: () => void }) {
   const tools = useQuery(api.tools.mine, today ? { today } : "skip");
   const updateTool = useMutation(api.tools.update);
   const removeTool = useMutation(api.tools.remove);
+  const uploadPhoto = usePhotoUpload();
   const removal = useAction(removeTool);
   const [editing, setEditing] = useState<MyTool | null>(null);
   const [deleting, setDeleting] = useState<MyTool | null>(null);
@@ -149,10 +153,12 @@ function MyTools({ onAdd }: { onAdd: () => void }) {
               } satisfies ToolDraft)
             : undefined
         }
+        initialPhoto={editing?.photo ?? null}
         onClose={() => setEditing(null)}
-        onSubmit={async (draft) => {
+        onSubmit={async (draft, photo) => {
           if (!editing) return;
-          await updateTool({ toolId: editing._id, ...draft });
+          const photoStorageId = await uploadPhoto(photo);
+          await updateTool({ toolId: editing._id, ...draft, photoStorageId });
           toast.show("Changes saved.");
           setEditing(null);
         }}

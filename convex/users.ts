@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
-import { getViewer } from "./model/auth";
+import { getViewer, userMutation } from "./model/auth";
 import { readAdminEmails } from "./model/config";
 import { LIMITS, roleValidator } from "./model/domain";
 import { appError } from "./model/errors";
@@ -10,6 +10,11 @@ const viewerValidator = v.object({
   name: v.string(),
   role: roleValidator,
   trustedLender: v.boolean(),
+  areaId: v.union(v.id("areas"), v.null()),
+  areaName: v.union(v.string(), v.null()),
+  emailNotifications: v.boolean(),
+  /** The address email would go to, from the sign-in token; never stored unless switched on. */
+  signInEmail: v.union(v.string(), v.null()),
 });
 
 export const me = query({
@@ -18,11 +23,17 @@ export const me = query({
   handler: async (ctx) => {
     const viewer = await getViewer(ctx);
     if (viewer === null) return null;
+    const identity = await ctx.auth.getUserIdentity();
+    const area = viewer.areaId ? await ctx.db.get(viewer.areaId) : null;
     return {
       _id: viewer._id,
       name: viewer.name,
       role: viewer.role,
       trustedLender: viewer.trustedLender,
+      areaId: area?._id ?? null,
+      areaName: area?.name ?? null,
+      emailNotifications: viewer.email !== undefined,
+      signInEmail: identity?.emailVerified === true && identity.email ? identity.email : null,
     };
   },
 });
@@ -101,6 +112,48 @@ export const setRole = internalMutation({
       targetId: args.userId,
       detail: `${args.role} (set from Convex CLI or dashboard)`,
     });
+    return null;
+  },
+});
+
+/** Moves the member, and their listings, to a neighborhood. */
+export const setArea = userMutation({
+  args: { areaId: v.union(v.id("areas"), v.null()) },
+  returns: v.null(),
+  handler: async (ctx, { areaId }) => {
+    if (areaId !== null && (await ctx.db.get(areaId)) === null) {
+      throw appError("NOT_FOUND", "That neighborhood no longer exists.");
+    }
+    await ctx.db.patch(ctx.viewer._id, { areaId: areaId ?? undefined });
+    const tools = await ctx.db
+      .query("tools")
+      .withIndex("by_owner_status", (q) => q.eq("ownerId", ctx.viewer._id).eq("status", "active"))
+      .take(LIMITS.maxActiveListingsPerUser);
+    for (const tool of tools) {
+      await ctx.db.patch(tool._id, { areaId: areaId ?? undefined });
+    }
+    return null;
+  },
+});
+
+/**
+ * Email is opt-in. Switching it on copies the verified address from the
+ * sign-in token; switching it off deletes it.
+ */
+export const setEmailNotifications = userMutation({
+  args: { enabled: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { enabled }) => {
+    if (!enabled) {
+      await ctx.db.patch(ctx.viewer._id, { email: undefined });
+      return null;
+    }
+    const identity = await ctx.auth.getUserIdentity();
+    const email = identity?.email?.trim().toLowerCase();
+    if (!email || identity?.emailVerified !== true) {
+      throw appError("INVALID_INPUT", "Your account has no verified email address to send to.");
+    }
+    await ctx.db.patch(ctx.viewer._id, { email });
     return null;
   },
 });

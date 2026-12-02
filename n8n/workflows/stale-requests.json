@@ -1,0 +1,374 @@
+{
+  "id": "lendloopStaleRequests",
+  "name": "LendLoop · Stale requests",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Stale requests\n\nRuns every 6 hours.\n\n1. **Process stale requests** (signed POST) makes Convex close pending requests whose start date has passed (`closeReason: expired`). The borrower hears about it through the normal request-event webhook. Approving a request whose start date passed is blocked in the app too.\n2. Convex returns requests that have waited 48 h or more without a reminder. Each lender gets one nudge (`nudge:<request>`), never more.\n3. New nudges go on to the email workflow.\n\nThe call is safe to retry: closing is a no-op for requests already closed.",
+        "height": 420,
+        "width": 460,
+        "color": 7
+      },
+      "id": "81acdd0f-834c-522f-8d99-af6f9ce7e0b1",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6,
+              "triggerAtMinute": 15
+            }
+          ]
+        }
+      },
+      "id": "b6800a53-7d62-5ddc-ba88-7e3dc673c626",
+      "name": "Every 6 hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "61be090c-4fad-5427-85f0-295f4e4ff2ec",
+      "name": "Run on demand",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7667a9b5-d161-5cde-84b3-62c80921d07d",
+              "name": "convexSiteUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "486d0261-f13a-506b-a03f-96d5238df339",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'stale.process', exp: Math.floor(Date.now() / 1000) + 300 }) }}",
+        "options": {}
+      },
+      "id": "739f0675-c730-52e5-b84b-f61790e1b904",
+      "name": "Sign stale run",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/stale-requests",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "0c2f1fc1-7f3f-5bc8-8455-8f85e47d5cef",
+      "name": "Process stale requests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { nudges } = $('Process stale requests').first().json;\n\nreturn nudges.map((request) => {\n  const dates =\n    request.startDate === request.endDate\n      ? `on ${request.startDate}`\n      : `from ${request.startDate} to ${request.endDate}`;\n  const days = Math.floor(request.waitingHours / 24);\n  const waited = days >= 2 ? `${days} days` : `${request.waitingHours} hours`;\n  return {\n    json: {\n      dedupeKey: `nudge:${request.requestId}`,\n      userId: request.lenderId,\n      kind: 'nudge',\n      requestId: request.requestId,\n      title: `A neighbor is waiting on your ${request.toolName}`,\n      body: `Their request to borrow it ${dates} has waited ${waited}. Approve or decline it so they can plan. It closes by itself once the start date passes.`,\n    },\n    pairedItem: { item: 0 },\n  };\n});"
+      },
+      "id": "1238cc6c-233e-5dee-ab65-71a999ac7db0",
+      "name": "Compose nudges",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'lendloop-n8n', aud: 'lendloop-convex', purpose: 'notification.deliver', exp: Math.floor(Date.now() / 1000) + 300, jti: $json.dedupeKey, notification: { dedupeKey: $json.dedupeKey, userId: $json.userId, kind: $json.kind, requestId: $json.requestId, title: $json.title, body: $json.body } }) }}",
+        "options": {}
+      },
+      "id": "9e1d03cc-daf7-5313-992c-69dbf489bc62",
+      "name": "Sign nudge",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "jwtAuth": {
+          "id": "lendloopJwtOutbound",
+          "name": "LendLoop · n8n → Convex (JWT)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/automation/notifications",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 250
+            }
+          }
+        }
+      },
+      "id": "239f9782-7485-5be9-9e2e-be2c05201ca7",
+      "name": "Send in-app nudge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Email only what this run created. A duplicate was already handled by an earlier run.\nreturn $input.all().flatMap((item, index) =>\n  item.json.status === 'created'\n    ? [{ json: $('Compose nudges').itemMatching(index).json, pairedItem: { item: index } }]\n    : [],\n);"
+      },
+      "id": "9acbc0f8-652f-5d13-a3ac-347a70614a65",
+      "name": "Email new nudges",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopSendEmail",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "cfcaea06-bc6c-54d5-9cdf-258f03ff329f",
+      "name": "Email (if switched on)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ `${$input.all().length} nudge(s) could not be delivered.` }}"
+      },
+      "id": "05c1ba1c-fe9e-512a-9096-a838b3642777",
+      "name": "Fail run",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Every 6 hours": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run on demand": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Sign stale run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign stale run": {
+      "main": [
+        [
+          {
+            "node": "Process stale requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process stale requests": {
+      "main": [
+        [
+          {
+            "node": "Compose nudges",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose nudges": {
+      "main": [
+        [
+          {
+            "node": "Sign nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign nudge": {
+      "main": [
+        [
+          {
+            "node": "Send in-app nudge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send in-app nudge": {
+      "main": [
+        [
+          {
+            "node": "Email new nudges",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email new nudges": {
+      "main": [
+        [
+          {
+            "node": "Email (if switched on)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "lendloopErrorHandler",
+    "saveExecutionProgress": false,
+    "executionTimeout": 600
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { WEBHOOK_SECRET, isoDay, listDrill, setEnv, setupWorld, type World } from "./test.helpers";
+import { ADMIN_EMAIL, WEBHOOK_SECRET, isoDay, listDrill, setEnv, setupWorld, type World } from "./test.helpers";
 
 const N8N_URL = process.env.N8N_E2E_URL;
 const BRIDGE_PORT = Number(process.env.N8N_E2E_BRIDGE_PORT ?? 3211);
@@ -24,11 +24,38 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, tim
   return value;
 }
 
-function serveConvexHttp(world: World, failPaths: Set<string>): Promise<Server> {
+type SentEmail = {
+  authorization: string | undefined;
+  idempotencyKey: string | undefined;
+  body: { from: string; to: string[]; subject: string; text: string };
+};
+
+/** n8n posts email here instead of Resend (LENDLOOP_EMAIL_API_URL in the test setup). */
+const FAKE_EMAIL_PATH = "/fake-email/emails";
+
+type Bridge = {
+  failPaths: Set<string>;
+  emails: SentEmail[];
+  /** Rewrites a Convex JSON answer before n8n sees it, to simulate time passing. */
+  rewrite: Map<string, (body: Record<string, unknown>) => Record<string, unknown>>;
+};
+
+function serveConvexHttp(world: World, bridge: Bridge): Promise<Server> {
+  const { failPaths } = bridge;
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const path = req.url ?? "/";
+    if (path === FAKE_EMAIL_PATH) {
+      bridge.emails.push({
+        authorization: req.headers.authorization,
+        idempotencyKey: req.headers["idempotency-key"] as string | undefined,
+        body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: `email-${bridge.emails.length}` }));
+      return;
+    }
     if (failPaths.has(path)) {
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "simulated_outage" }));
@@ -43,8 +70,10 @@ function serveConvexHttp(world: World, failPaths: Set<string>): Promise<Server> 
       headers,
       body: chunks.length > 0 ? Buffer.concat(chunks) : undefined,
     });
+    const text = await response.text();
+    const rewrite = bridge.rewrite.get(path);
     res.writeHead(response.status, { "Content-Type": "application/json" });
-    res.end(await response.text());
+    res.end(rewrite && response.ok ? JSON.stringify(rewrite(JSON.parse(text))) : text);
   });
   return new Promise((resolve) => server.listen(BRIDGE_PORT, BRIDGE_HOST, () => resolve(server)));
 }
@@ -53,6 +82,7 @@ describe.skipIf(!N8N_URL)("n8n round trip against the real workflows", () => {
   let world: World;
   let server: Server;
   const failPaths = new Set<string>();
+  const bridge: Bridge = { failPaths, emails: [], rewrite: new Map() };
 
   beforeAll(async () => {
     world = await setupWorld();
@@ -60,7 +90,7 @@ describe.skipIf(!N8N_URL)("n8n round trip against the real workflows", () => {
       N8N_EVENTS_WEBHOOK_URL: `${N8N_URL}/webhook/lendloop/request-events`,
       N8N_EVENTS_WEBHOOK_SECRET: WEBHOOK_SECRET,
     });
-    server = await serveConvexHttp(world, failPaths);
+    server = await serveConvexHttp(world, bridge);
   });
 
   afterAll(async () => {
@@ -72,6 +102,42 @@ describe.skipIf(!N8N_URL)("n8n round trip against the real workflows", () => {
       (await ctx.db.query("outbox").collect())
         .filter((row) => row.requestId === requestId)
         .map((row) => row.status),
+    );
+  }
+
+  async function execute(workflowId: string) {
+    const result = await run(N8N_CLI, ["execute", `--id=${workflowId}`], { timeout: 120_000 });
+    if (process.env.N8N_E2E_VERBOSE) console.info(result.stdout, result.stderr);
+    return result;
+  }
+
+  async function listTool(name: string) {
+    return await world.alice.mutation(api.tools.create, {
+      name,
+      category: "other",
+      condition: "good",
+      description: `${name} for the n8n round-trip tests`,
+    });
+  }
+
+  async function insertLoan(args: {
+    toolName: string;
+    borrower: "bob" | "carol";
+    startDate: string;
+    endDate: string;
+    status: "pending" | "approved";
+  }) {
+    const toolId = await listTool(args.toolName);
+    return await world.t.run(async (ctx) =>
+      ctx.db.insert("requests", {
+        toolId,
+        toolName: args.toolName,
+        lenderId: world.ids.alice,
+        borrowerId: world.ids[args.borrower],
+        startDate: args.startDate,
+        endDate: args.endDate,
+        status: args.status,
+      }),
     );
   }
 
@@ -210,5 +276,201 @@ describe.skipIf(!N8N_URL)("n8n round trip against the real workflows", () => {
     } finally {
       failPaths.clear();
     }
+  }, 180_000);
+
+  test("a new message tells the other person, without the text", async () => {
+    const toolId = await listTool("Step ladder");
+    const requestId = await world.carol.mutation(api.requests.create, {
+      toolId,
+      startDate: isoDay(3),
+      endDate: isoDay(4),
+    });
+    await world.carol.mutation(api.messages.send, { requestId, body: "Could I collect it at 6pm?" });
+    await until(
+      () => outboxStatus(requestId),
+      (s) => s.length === 2 && s.every((x) => x === "delivered"),
+    );
+    const note = (await world.alice.query(api.notifications.list, {})).find(
+      (n) => n.kind === "message" && n.requestId === requestId,
+    );
+    expect(note?.title).toBe("New message about the Step ladder");
+    expect(note?.body).not.toContain("6pm");
+  });
+
+  test("email goes only to members who switched it on, once per notification", async () => {
+    await world.admin.mutation(api.users.setEmailNotifications, { enabled: true });
+    const toolId = await listTool("Pressure washer");
+    const requestId = await world.admin.mutation(api.requests.create, {
+      toolId,
+      startDate: isoDay(5),
+      endDate: isoDay(6),
+    });
+    await world.alice.mutation(api.requests.approve, { requestId });
+    await until(
+      () => outboxStatus(requestId),
+      (s) => s.length === 2 && s.every((x) => x === "delivered"),
+    );
+
+    const forRequest = () => bridge.emails.filter((e) => e.idempotencyKey?.startsWith(requestId));
+    await until(async () => forRequest(), (sent) => sent.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    // The lender (email off) gets nothing; the borrower gets one email.
+    expect(forRequest()).toEqual([
+      {
+        authorization: "Bearer test-email-api-key",
+        idempotencyKey: `${requestId}:pending->approved`,
+        body: {
+          from: "LendLoop <notify@lendloop.test>",
+          to: [ADMIN_EMAIL],
+          subject: "Request approved",
+          text: expect.stringContaining("Switch them off in LendLoop under Settings"),
+        },
+      },
+    ]);
+    expect(forRequest()[0].body.text).toContain("Open LendLoop: https://lendloop.test");
+  });
+
+  test("stale run: a request past its start date expires; a long wait nudges the lender once", async () => {
+    const expiredId = await insertLoan({
+      toolName: "Tile cutter",
+      borrower: "bob",
+      startDate: isoDay(-3),
+      endDate: isoDay(-2),
+      status: "pending",
+    });
+    const toolId = await listTool("Paint sprayer");
+    const waitingId = await world.bob.mutation(api.requests.create, {
+      toolId,
+      startDate: isoDay(8),
+      endDate: isoDay(9),
+    });
+    // Convex nudges after 48 h of waiting; pretend this request has waited that long.
+    bridge.rewrite.set("/automation/stale-requests", (body) => ({
+      ...body,
+      nudges: [
+        ...(body.nudges as unknown[]),
+        {
+          requestId: waitingId,
+          lenderId: world.ids.alice,
+          toolName: "Paint sprayer",
+          startDate: isoDay(8),
+          endDate: isoDay(9),
+          waitingHours: 50,
+        },
+      ],
+    }));
+    try {
+      await execute("lendloopStaleRequests");
+    } finally {
+      bridge.rewrite.clear();
+    }
+
+    const expired = await world.t.run(async (ctx) => ctx.db.get(expiredId));
+    expect(expired).toMatchObject({ status: "declined", closeReason: "expired" });
+    const borrowerNote = await until(
+      async () =>
+        (await world.bob.query(api.notifications.list, {})).find((n) => n.requestId === expiredId),
+      (note) => note !== undefined,
+    );
+    expect(borrowerNote?.title).toBe("Request expired");
+    expect(borrowerNote?.body).toContain("You can ask again for new dates");
+
+    const nudges = (await world.alice.query(api.notifications.list, {})).filter((n) => n.kind === "nudge");
+    expect(nudges).toEqual([
+      expect.objectContaining({
+        requestId: waitingId,
+        title: "A neighbor is waiting on your Paint sprayer",
+        body: expect.stringContaining("has waited 2 days"),
+      }),
+    ]);
+  }, 180_000);
+
+  test("evening before: pick-up note to both people, due-back note to the borrower, once", async () => {
+    const pickupId = await insertLoan({
+      toolName: "Wheelbarrow",
+      borrower: "carol",
+      startDate: isoDay(1),
+      endDate: isoDay(3),
+      status: "approved",
+    });
+    const returnId = await insertLoan({
+      toolName: "Belt sander",
+      borrower: "bob",
+      startDate: isoDay(-2),
+      endDate: isoDay(1),
+      status: "approved",
+    });
+    const headsUps = async () =>
+      (
+        await Promise.all(
+          [world.alice, world.bob, world.carol].map((who) => who.query(api.notifications.list, {})),
+        )
+      )
+        .flat()
+        .filter((n) => n.kind === "heads_up" && (n.requestId === pickupId || n.requestId === returnId))
+        .map((n) => n.title)
+        .sort();
+
+    await execute("lendloopUpcomingReminders");
+    const expected = [
+      "Belt sander is due back tomorrow",
+      "Pick-up tomorrow: Wheelbarrow",
+      "Your Wheelbarrow goes out tomorrow",
+    ];
+    expect(await headsUps()).toEqual(expected);
+
+    await execute("lendloopUpcomingReminders");
+    expect(await headsUps()).toEqual(expected);
+  }, 240_000);
+
+  test("8 days overdue: the borrower is reminded, the lender and admins are told once", async () => {
+    const requestId = await insertLoan({
+      toolName: "Concrete mixer",
+      borrower: "carol",
+      startDate: isoDay(-12),
+      endDate: isoDay(-8),
+      status: "approved",
+    });
+    await execute("lendloopOverdueReminders");
+
+    const escalations = async () => {
+      const [lender, admin] = await Promise.all([
+        world.alice.query(api.notifications.list, {}),
+        world.admin.query(api.notifications.list, {}),
+      ]);
+      return [...lender, ...admin]
+        .filter((n) => n.kind === "escalation" && n.requestId === requestId)
+        .map((n) => n.title)
+        .sort();
+    };
+    expect(await escalations()).toEqual([
+      "Concrete mixer is 8 days overdue",
+      "Your Concrete mixer is 8 days overdue",
+    ]);
+    const reminders = (await world.carol.query(api.notifications.list, {})).filter(
+      (n) => n.kind === "reminder" && n.requestId === requestId,
+    );
+    expect(reminders).toHaveLength(1);
+
+    await execute("lendloopOverdueReminders");
+    expect(await escalations()).toHaveLength(2);
+  }, 240_000);
+
+  test("weekly summary: each admin gets one in the app, and by email when switched on", async () => {
+    await execute("lendloopWeeklySummary");
+    const summaries = (await world.admin.query(api.notifications.list, {})).filter(
+      (n) => n.kind === "summary",
+    );
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].title).toMatch(/^Your LendLoop week, \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}$/);
+    expect(summaries[0].body).toMatch(/\d+ new requests?: \d+ approved/);
+    expect(summaries[0].body).toContain("overdue right now");
+
+    const sent = await until(
+      async () => bridge.emails.filter((e) => e.idempotencyKey?.startsWith("summary:")),
+      (emails) => emails.length > 0,
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toMatchObject({ to: [ADMIN_EMAIL], subject: summaries[0].title });
   }, 180_000);
 });

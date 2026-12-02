@@ -5,6 +5,7 @@ import { closeReasonValidator, requestStatusValidator } from "./domain";
 export const requestEventTypeValidator = literals(
   "request.created",
   "request.status_changed",
+  "request.message",
 );
 
 export const requestEventPayloadValidator = v.object({
@@ -36,6 +37,31 @@ export const outboxStatusValidator = literals(
 );
 export type OutboxStatus = Infer<typeof outboxStatusValidator>;
 
-export const activityKindValidator = literals("notification", "overdue_reminder");
+export const activityKindValidator = literals(
+  "notification",
+  "overdue_reminder",
+  "heads_up",
+  "nudge",
+  "escalation",
+);
 export const activityStatusValidator = literals("sent", "failed");
-export const notificationKindValidator = literals("request", "reminder");
+
+/**
+ * request: a request was created or changed status. reminder: the loan is overdue.
+ * heads_up: pick-up or return is tomorrow. nudge: a request has waited too long
+ * for the lender. message: a new message on a request. escalation: a loan is long
+ * overdue (lender and admins). summary: the weekly admin summary. system: an alert
+ * Convex raises itself, for example when n8n has gone quiet.
+ */
+export const NOTIFICATION_KINDS = [
+  "request",
+  "reminder",
+  "heads_up",
+  "nudge",
+  "message",
+  "escalation",
+  "summary",
+  "system",
+] as const;
+export const notificationKindValidator = literals(...NOTIFICATION_KINDS);
+export type NotificationKind = Infer<typeof notificationKindValidator>;

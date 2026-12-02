@@ -2,11 +2,12 @@
 
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { Search, X } from "lucide-react";
+import type { Id } from "@/convex/_generated/dataModel";
+import { MapPin, Search, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useDeferredValue, useEffect, useState } from "react";
 import { useMe } from "@/components/AppShell";
-import { TrustedLender } from "@/components/badges";
+import { RatingMark, TrustedLender } from "@/components/badges";
 import { BorrowDialog, type BorrowTarget } from "@/components/BorrowDialog";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { ToolGrid, ToolGridSkeleton, ToolTag } from "@/components/ToolTag";
@@ -24,26 +25,37 @@ function parseCategory(value: string | null): Category | undefined {
   return CATEGORIES.find((category) => category === value);
 }
 
+type Filters = { category?: Category; q?: string; area?: string };
+
 export function BrowseView() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const me = useMe();
   const category = parseCategory(params.get("category"));
+  const areaParam = params.get("area") ?? undefined;
   const [search, setSearch] = useState(params.get("q") ?? "");
+  const areas = useQuery(api.areas.list);
+  // Only an area that exists reaches the query; a stale link falls back to all.
+  const area = areas?.find((item) => item._id === areaParam);
+  const areaPending = areaParam !== undefined && areas === undefined;
 
-  function setParams(next: { category?: Category; q?: string }) {
+  function setParams(next: Filters) {
     const query = new URLSearchParams();
     if (next.category) query.set("category", next.category);
+    if (next.area) query.set("area", next.area);
     if (next.q) query.set("q", next.q);
     const qs = query.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }
 
+  const current: Filters = { category, area: area?._id, q: search.trim() || undefined };
+
   // Keep the search term in the URL without a navigation per keystroke.
   useEffect(() => {
-    const current = params.get("q") ?? "";
-    if (search.trim() === current) return;
-    const timer = setTimeout(() => setParams({ category, q: search.trim() || undefined }), 300);
+    const currentQ = params.get("q") ?? "";
+    if (search.trim() === currentQ) return;
+    const timer = setTimeout(() => setParams({ ...current, q: search.trim() || undefined }), 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
@@ -56,22 +68,46 @@ export function BrowseView() {
       />
 
       <div className="mb-6 space-y-4">
-        <div className="relative max-w-md">
-          <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted" />
-          <label htmlFor="tool-search" className="sr-only">
-            Search tools
-          </label>
-          <input
-            id="tool-search"
-            type="search"
-            name="q"
-            autoComplete="off"
-            spellCheck={false}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search by name or description…"
-            className="field pl-10"
-          />
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="relative max-w-md flex-1">
+            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted" />
+            <label htmlFor="tool-search" className="sr-only">
+              Search tools
+            </label>
+            <input
+              id="tool-search"
+              type="search"
+              name="q"
+              autoComplete="off"
+              spellCheck={false}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search by name or description…"
+              className="field pl-10"
+            />
+          </div>
+          {areas && areas.length > 0 ? (
+            <div className="relative sm:w-64">
+              <MapPin aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted" />
+              <label htmlFor="area-filter" className="sr-only">
+                Neighborhood
+              </label>
+              <select
+                id="area-filter"
+                name="area"
+                className="field pl-10"
+                value={area?._id ?? ""}
+                onChange={(event) => setParams({ ...current, area: event.target.value || undefined })}
+              >
+                <option value="">All neighborhoods</option>
+                {areas.map((item) => (
+                  <option key={item._id} value={item._id}>
+                    {item._id === me.areaId ? `${item.name} (yours)` : item.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
         </div>
 
         <div className="scroll-fade -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0 sm:[mask-image:none]">
@@ -83,7 +119,7 @@ export function BrowseView() {
                   key={value ?? "all"}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setParams({ category: value, q: search.trim() || undefined })}
+                  onClick={() => setParams({ ...current, category: value })}
                   className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition-colors ${
                     active
                       ? "border-board bg-board text-white"
@@ -100,15 +136,21 @@ export function BrowseView() {
       </div>
 
       <SectionBoundary title="The tools didn't load">
-        <BrowseResults
-          category={category}
-          search={search.trim()}
-          onClearCategory={() => setParams({ q: search.trim() || undefined })}
-          onClearSearch={() => {
-            setSearch("");
-            setParams({ category });
-          }}
-        />
+        {areaPending ? (
+          <ToolGridSkeleton />
+        ) : (
+          <BrowseResults
+            category={category}
+            area={area ? { _id: area._id, name: area.name } : undefined}
+            search={search.trim()}
+            onClearCategory={() => setParams({ ...current, category: undefined })}
+            onClearArea={() => setParams({ ...current, area: undefined })}
+            onClearSearch={() => {
+              setSearch("");
+              setParams({ ...current, q: undefined });
+            }}
+          />
+        )}
       </SectionBoundary>
     </>
   );
@@ -123,19 +165,23 @@ function matches(tool: BrowseTool, term: string): boolean {
 
 function BrowseResults({
   category,
+  area,
   search,
   onClearCategory,
+  onClearArea,
   onClearSearch,
 }: {
   category: Category | undefined;
+  area: { _id: Id<"areas">; name: string } | undefined;
   search: string;
   onClearCategory: () => void;
+  onClearArea: () => void;
   onClearSearch: () => void;
 }) {
   const me = useMe();
   const today = useToday();
   const toast = useToast();
-  const tools = useQuery(api.tools.list, today ? { today, category } : "skip");
+  const tools = useQuery(api.tools.list, today ? { today, category, areaId: area?._id } : "skip");
   const deferredSearch = useDeferredValue(search);
   const [borrowing, setBorrowing] = useState<BorrowTarget | null>(null);
   const [removing, setRemoving] = useState<BrowseTool | null>(null);
@@ -145,6 +191,21 @@ function BrowseResults({
   if (tools === undefined || today === null) return <ToolGridSkeleton />;
 
   if (tools.length === 0) {
+    if (area) {
+      return (
+        <EmptyState
+          icon={<MapPin className="size-10" />}
+          title={`Nothing listed in ${area.name}${category ? ` under ${CATEGORY_LABELS[category].toLowerCase()}` : ""} yet`}
+          action={
+            <Button variant="secondary" onClick={onClearArea}>
+              Show every neighborhood
+            </Button>
+          }
+        >
+          Neighbors nearby haven&apos;t listed anything here. Look further afield, or lend yours.
+        </EmptyState>
+      );
+    }
     return category ? (
       <EmptyState
         icon={<CategoryIcon category={category} className="size-10" strokeDasharray="3 3" />}
@@ -201,8 +262,9 @@ function BrowseResults({
                   tool.isMine ? (
                     <span className="font-semibold">Your listing</span>
                   ) : (
-                    <span className="flex flex-wrap items-center gap-2">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="min-w-0 break-words">Lent by {tool.owner.name}</span>
+                      <RatingMark rating={tool.owner.rating} />
                       {tool.owner.trustedLender ? <TrustedLender compact /> : null}
                     </span>
                   )
@@ -224,10 +286,10 @@ function BrowseResults({
                           setBorrowing({
                             _id: tool._id,
                             name: tool.name,
+                            category: tool.category,
+                            photo: tool.photo,
                             description: tool.description,
                             lenderName: tool.owner.name,
-                            nextBookingStart:
-                              tool.availability.kind === "available" ? tool.availability.nextBookingStart : null,
                           })
                         }
                       >

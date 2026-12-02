@@ -5,8 +5,8 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Request notifications\n\nConvex calls this webhook when a borrow request is created or changes status.\n\n**Inbound auth:** the Webhook node verifies the HS256 token (`Authorization: Bearer …`) with the `LendLoop · Convex → n8n (JWT)` credential before anything runs. The token's claims carry the event, so the payload is covered by the signature. The IF node then pins `iss`, `aud`, and `purpose`.\n\n**Write-back:** the message goes to the user's in-app inbox through a signed call to Convex. `dedupeKey` = Convex `eventId`, so retries never create a second notification.\n\n**Failures:** a non-2xx answer makes Convex retry with backoff (5 attempts).",
-        "height": 420,
+        "content": "## Request notifications\n\nConvex calls this webhook when a borrow request is created, changes status (including `expired`), or gets a new message.\n\n**Inbound auth:** the Webhook node verifies the HS256 token (`Authorization: Bearer …`) with the `LendLoop · Convex → n8n (JWT)` credential before anything runs. The token's claims carry the event, so the payload is covered by the signature. The IF node then pins `iss`, `aud`, and `purpose`.\n\n**Write-back:** the message goes to the user's in-app inbox through a signed call to Convex. `dedupeKey` = Convex `eventId`, so retries never create a second notification.\n\n**Email:** after answering Convex, a newly created notification goes to the email workflow without waiting for it.\n\n**Failures:** a non-2xx answer makes Convex retry with backoff (5 attempts).",
+        "height": 500,
         "width": 460,
         "color": 7
       },
@@ -131,7 +131,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const event = $json.jwtPayload.event;\nconst { request, recipient } = event;\nconst tool = request.toolName;\nconst dates =\n  request.startDate === request.endDate\n    ? `on ${request.startDate}`\n    : `from ${request.startDate} to ${request.endDate}`;\n\nconst declineReasons = {\n  declined_by_lender: `The lender declined your request to borrow the ${tool}.`,\n  overlaps_approved_loan: `Your request for the ${tool} was declined because another neighbor booked those dates.`,\n  listing_removed: `Your request for the ${tool} was closed because the listing was removed.`,\n};\n\nconst messages = {\n  pending: {\n    title: 'New borrow request',\n    body: `A neighbor wants to borrow your ${tool} ${dates}. Review it under Incoming requests.`,\n  },\n  approved: {\n    title: 'Request approved',\n    body: `You can borrow the ${tool} ${dates}. Arrange pickup with the lender.`,\n  },\n  declined: {\n    title: 'Request declined',\n    body: declineReasons[request.closeReason] ?? `Your request for the ${tool} was declined.`,\n  },\n  cancelled: {\n    title: 'Request cancelled',\n    body: `The borrower cancelled their request for your ${tool} (${dates}).`,\n  },\n  returned: {\n    title: 'Return confirmed',\n    body: `The lender confirmed the ${tool} is back. Thanks for borrowing responsibly!`,\n  },\n};\n\nconst message = messages[request.status];\nif (!message) {\n  throw new Error(`Unsupported request status: ${request.status}`);\n}\n\nreturn {\n  json: {\n    dedupeKey: event.eventId,\n    userId: recipient.userId,\n    kind: 'request',\n    requestId: request.id,\n    title: message.title,\n    body: message.body,\n  },\n};"
+        "jsCode": "const event = $json.jwtPayload.event;\nconst { request, recipient } = event;\nconst tool = request.toolName;\nconst dates =\n  request.startDate === request.endDate\n    ? `on ${request.startDate}`\n    : `from ${request.startDate} to ${request.endDate}`;\n\nconst note = (kind, title, body) => ({\n  json: { dedupeKey: event.eventId, userId: recipient.userId, kind, requestId: request.id, title, body },\n});\n\n// The event never carries message text; the person reads it in LendLoop.\nif (event.type === 'request.message') {\n  const sender = recipient.party === 'lender' ? 'borrower' : 'lender';\n  return note(\n    'message',\n    `New message about the ${tool}`,\n    `The ${sender} sent you a message about the ${tool} (${dates}). Open the request to read it and reply.`,\n  );\n}\n\nconst declineReasons = {\n  declined_by_lender: `The lender declined your request to borrow the ${tool}.`,\n  overlaps_approved_loan: `Your request for the ${tool} was declined because another neighbor booked those dates.`,\n  listing_removed: `Your request for the ${tool} was closed because the listing was removed.`,\n  expired: `Your request for the ${tool} ${dates} closed because the lender didn't answer before it started. You can ask again for new dates.`,\n};\n\nconst messages = {\n  pending: {\n    title: 'New borrow request',\n    body: `A neighbor wants to borrow your ${tool} ${dates}. Review it under Incoming requests.`,\n  },\n  approved: {\n    title: 'Request approved',\n    body: `You can borrow the ${tool} ${dates}. Arrange pickup with the lender.`,\n  },\n  declined: {\n    title: request.closeReason === 'expired' ? 'Request expired' : 'Request declined',\n    body: declineReasons[request.closeReason] ?? `Your request for the ${tool} was declined.`,\n  },\n  cancelled: {\n    title: 'Request cancelled',\n    body: `The borrower cancelled their request for your ${tool} (${dates}).`,\n  },\n  returned: {\n    title: 'Return confirmed',\n    body: `The lender confirmed the ${tool} is back. Thanks for borrowing responsibly! You can now rate each other on the request.`,\n  },\n};\n\nconst message = messages[request.status];\nif (!message) {\n  throw new Error(`Unsupported request status: ${request.status}`);\n}\nreturn note('request', message.title, message.body);"
       },
       "id": "c1392498-067e-598b-8c11-ccb4220a1fef",
       "name": "Compose message",
@@ -261,6 +261,41 @@
         880,
         520
       ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// A retried event that was already delivered is not emailed again.\nif ($input.first().json.status !== 'created') return [];\nreturn [{ json: $('Compose message').first().json, pairedItem: { item: 0 } }];"
+      },
+      "id": "f1e9184f-e94b-5762-8e7b-06cff1a34255",
+      "name": "Email if new",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "lendloopSendEmail",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "ddd0969a-7ce8-5e6a-8b1a-6e9cf6b41c9e",
+      "name": "Email (if switched on)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2000,
+        100
+      ]
     }
   ],
   "connections": {
@@ -345,6 +380,28 @@
         [
           {
             "node": "Respond: write-back failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond: delivered": {
+      "main": [
+        [
+          {
+            "node": "Email if new",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email if new": {
+      "main": [
+        [
+          {
+            "node": "Email (if switched on)",
             "type": "main",
             "index": 0
           }

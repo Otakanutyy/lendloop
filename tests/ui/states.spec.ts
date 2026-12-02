@@ -25,12 +25,14 @@ const CASES: Case[] = [
   { name: "browse failed", path: "/browse?q.tools:list=error", expectText: "The tools didn't load" },
   { name: "browse long content", path: "/browse?state=long", expectText: "15 tools" },
   { name: "browse search no match", path: "/browse?q=chainsaw", expectText: "No tools match “chainsaw”" },
+  { name: "browse neighborhood empty", path: "/browse?q.tools:list=empty&area=a_oldtown", expectText: "Nothing listed in Old Town yet" },
+  { name: "browse stale neighborhood link", path: "/browse?area=gone", expectText: "6 tools" },
 
   // My listings
   { name: "listings", path: "/listings", expectText: "3 listings" },
   { name: "listings empty", path: "/listings?state=empty", expectText: "You haven't listed anything yet" },
   { name: "listings failed", path: "/listings?q.tools:mine=error", expectText: "Your listings didn't load" },
-  { name: "listings add dialog", path: "/listings?new=1", expectText: "Neighbors see the name, category, condition" },
+  { name: "listings add dialog", path: "/listings?new=1", expectText: "The board crops it to 4:3 as shown" },
 
   // Requests
   { name: "my requests", path: "/requests", expectText: "With you now" },
@@ -41,10 +43,16 @@ const CASES: Case[] = [
   { name: "incoming failed", path: "/incoming?q.requests:incoming=error", expectText: "Incoming requests didn't load" },
   { name: "incoming long content", path: "/incoming?state=long", expectText: "Maximiliana Oyelaran-Featherstonehaugh" },
 
+  // Settings
+  { name: "settings", path: "/settings", expectText: "Email me too" },
+  { name: "settings without neighborhoods", path: "/settings?q.areas:list=empty", expectText: "No neighborhoods yet" },
+
   // Admin
   { name: "admin healthy", path: "/admin", expectText: "Everything is reaching n8n." },
   { name: "admin with failures", path: "/admin?state=long", expectText: "Some notifications or runs need attention." },
   { name: "admin one section failed", path: "/admin?q.admin:users=error", expectText: "Members didn't load" },
+  { name: "admin late schedule", path: "/admin?state=long", expectText: /Late\. Last ran/ },
+  { name: "admin no suggestions", path: "/admin?q.admin:trustedSuggestions=empty", expectText: "No suggestions right now." },
   { name: "admin as a regular user", path: "/admin?role=user", expectText: "This page is for admins" },
 
   // Session and connection

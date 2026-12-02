@@ -1,9 +1,21 @@
 "use client";
 
 import { useMutation, useQuery } from "convex/react";
-import { Bell, BellRing, Clock } from "lucide-react";
+import {
+  Bell,
+  BellRing,
+  CalendarClock,
+  ClipboardList,
+  Clock,
+  Hourglass,
+  MessageCircle,
+  ServerCrash,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
+import type { NotificationKind } from "@/convex/model/events";
 import { timeAgo } from "@/lib/dates";
 import { Button } from "./ui/Button";
 import { useAction } from "./ui/States";
@@ -101,6 +113,32 @@ export function NotificationBell() {
   );
 }
 
+/** Alerts (something is late or broken) get the red treatment; everything else is calm. */
+const KIND_ICON: Record<NotificationKind, { icon: LucideIcon; alert: boolean }> = {
+  request: { icon: Bell, alert: false },
+  reminder: { icon: Clock, alert: true },
+  heads_up: { icon: CalendarClock, alert: false },
+  nudge: { icon: Hourglass, alert: false },
+  message: { icon: MessageCircle, alert: false },
+  escalation: { icon: TriangleAlert, alert: true },
+  summary: { icon: ClipboardList, alert: false },
+  system: { icon: ServerCrash, alert: true },
+};
+
+function NotificationIcon({ kind }: { kind: NotificationKind }) {
+  const { icon: Icon, alert } = KIND_ICON[kind];
+  return (
+    <span
+      aria-hidden
+      className={`mt-0.5 grid size-8 shrink-0 place-items-center rounded-full ${
+        alert ? "bg-alert-soft text-alert" : "bg-chalk text-board"
+      }`}
+    >
+      <Icon className="size-4" />
+    </span>
+  );
+}
+
 function NotificationList() {
   const notifications = useQuery(api.notifications.list);
   if (notifications === undefined) {
@@ -123,14 +161,7 @@ function NotificationList() {
     <ul className="max-h-[min(28rem,70dvh)] divide-y divide-line overflow-y-auto overscroll-contain">
       {notifications.map((notification) => (
         <li key={notification._id} className={`flex gap-3 px-4 py-3 ${notification.read ? "" : "bg-signal-soft/50"}`}>
-          <span
-            aria-hidden
-            className={`mt-0.5 grid size-8 shrink-0 place-items-center rounded-full ${
-              notification.kind === "reminder" ? "bg-alert-soft text-alert" : "bg-chalk text-board"
-            }`}
-          >
-            {notification.kind === "reminder" ? <Clock className="size-4" /> : <Bell className="size-4" />}
-          </span>
+          <NotificationIcon kind={notification.kind} />
           <div className="min-w-0 flex-1">
             <p className="flex items-start justify-between gap-2 text-sm font-semibold">
               <span className="break-words">{notification.title}</span>

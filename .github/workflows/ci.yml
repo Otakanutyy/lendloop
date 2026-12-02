@@ -84,6 +84,10 @@ jobs:
             -e LENDLOOP_EVENTS_WEBHOOK_SECRET="$WEBHOOK_SECRET" \
             -e LENDLOOP_AUTOMATION_API_SECRET="$AUTOMATION_SECRET" \
             -e LENDLOOP_CONVEX_SITE_URL=http://host.docker.internal:3211 \
+            -e "LENDLOOP_EMAIL_FROM=LendLoop <notify@lendloop.test>" \
+            -e LENDLOOP_EMAIL_API_KEY=test-email-api-key \
+            -e LENDLOOP_EMAIL_API_URL=http://host.docker.internal:3211/fake-email/emails \
+            -e LENDLOOP_APP_URL=https://lendloop.test \
             -e N8N_SECURE_COOKIE=false \
             lendloop-n8n
           # Ready when the webhook is registered: a forged token gets 403, not 404.

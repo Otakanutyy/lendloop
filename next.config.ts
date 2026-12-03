@@ -25,6 +25,10 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   poweredByHeader: false,
   distDir: preview ? ".next-preview" : ".next",
+  // The docs MCP server (/mcp) reads these at runtime.
+  outputFileTracingIncludes: {
+    "/mcp": ["./README.md", "./DEPLOY.md", "./public/openapi.yaml", "./n8n/workflows/*.json"],
+  },
   turbopack: {
     rules: {
       "*.css": {

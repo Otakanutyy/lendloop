@@ -1,0 +1,10 @@
+# LendLoop
+
+> Neighborhood tool-lending board: Next.js App Router, Clerk, Convex, n8n, TypeScript. Take-home project.
+
+- Live app: https://lendloop-production-ecad8c07.up.railway.app
+- Docs MCP server (read-only, no auth, Streamable HTTP, MCP 2026-07-28 and 2025 clients): https://lendloop-production-ecad8c07.up.railway.app/mcp
+- Integration API (OpenAPI 3.1): https://lendloop-production-ecad8c07.up.railway.app/openapi.yaml
+- Swagger UI: https://lendloop-production-ecad8c07.up.railway.app/api-docs
+- Code and README: https://github.com/Otakanutyy/lendloop
+- Deploy guide: https://github.com/Otakanutyy/lendloop/blob/main/DEPLOY.md

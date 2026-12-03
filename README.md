@@ -6,6 +6,7 @@ Borrow what you need. Lend what you don't.
 
 - **Live app:** https://lendloop-production-ecad8c07.up.railway.app
 - **Integration API reference (Swagger UI):** https://lendloop-production-ecad8c07.up.railway.app/api-docs
+- **Docs MCP server, for AI agents:** `https://lendloop-production-ecad8c07.up.railway.app/mcp` (read-only, no sign-in). See [Docs MCP server](#docs-mcp-server).
 
 LendLoop is a neighborhood tool-lending board. Neighbors list tools, ask to borrow each other's tools for a date range, and get notified and reminded by n8n workflows.
 
@@ -24,6 +25,7 @@ LendLoop is a neighborhood tool-lending board. Neighbors list tools, ask to borr
 - [Data minimization](#data-minimization)
 - [Reliability and error handling](#reliability-and-error-handling)
 - [Integration API](#integration-api)
+- [Docs MCP server](#docs-mcp-server)
 - [Tests](#tests)
 - [Running this in production](#running-this-in-production)
 - [Project layout](#project-layout)
@@ -319,14 +321,37 @@ The web app talks to Convex through typed queries and mutations, so it has no RE
 | n8n | `POST /automation/overdue-loans` | `overdue.list` |
 | n8n | `POST /automation/reminder-status` | `reminder.status` |
 | n8n | `POST /automation/workflow-failures` | `workflow.failure` |
+| n8n | `POST /automation/upcoming-loans` | `upcoming.list` |
+| n8n | `POST /automation/stale-requests` | `stale.process` |
+| n8n | `POST /automation/weekly-summary` | `summary.weekly` |
+| n8n | `POST /automation/email-recipient` | `email.lookup` |
 | Convex | `POST /webhook/lendloop/request-events` (n8n) | `request.event` |
 
 The spec covers the signing scheme, the claims each endpoint expects, and every response code. `convex/openapi.test.ts` keeps it honest: it validates the document against the OpenAPI 3.1 schema, checks that it lists exactly the routes in `convex/http.ts`, and checks that each payload schema has the same fields as the Convex validator. `npm run lint:api` runs Redocly's recommended rules.
 
+## Docs MCP server
+
+An MCP server at [`/mcp`](https://lendloop-production-ecad8c07.up.railway.app/mcp) lets an AI agent read this project instead of scraping it: the README and deploy guide, the OpenAPI contract and the seven n8n workflows, plus the live public board. It speaks MCP 2026-07-28 over stateless Streamable HTTP, and serves 2025-era clients through the official TypeScript SDK's stateless fallback.
+
+```bash
+claude mcp add --transport http lendloop-docs https://lendloop-production-ecad8c07.up.railway.app/mcp
+```
+
+| Tool | What it returns |
+|---|---|
+| `lendloop_project_overview` | Start here: links, stack, every document's headings |
+| `lendloop_search_docs` | Ranked sections with snippets for a query |
+| `lendloop_read_doc_section` | One section (or a whole document) as Markdown |
+| `lendloop_list_api_endpoints` / `lendloop_get_api_endpoint` | The signed contract, with schemas inlined |
+| `lendloop_list_workflows` / `lendloop_get_workflow` | Each workflow's description, settings and node graph |
+| `lendloop_public_board` | What the signed-out home page shows right now |
+
+Every tool is annotated read-only and returns text plus `structuredContent` with an output schema; unknown names come back as tool errors that list the valid ones. Resources expose the raw files (`lendloop://docs/readme`, `lendloop://api/openapi.yaml`, `lendloop://n8n/workflows/{id}`) with a 5-minute public cache hint, and the `review_lendloop` prompt walks a reviewer through the brief. It reads only files already in this repository and public board data, so it needs no auth. Code: [`lib/mcp/`](lib/mcp) and [`app/mcp/route.ts`](app/mcp/route.ts); `tests/mcp/` runs the same checks against both protocol eras.
+
 ## Tests
 
 ```bash
-npm test           # 66 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency), the API contract, UI helpers
+npm test           # 72 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency), the API contract, the docs MCP server, UI helpers
 npm run typecheck  # app and Convex
 npm run lint
 npm run lint:api   # OpenAPI spec, Redocly recommended rules

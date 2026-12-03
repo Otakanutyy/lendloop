@@ -55,10 +55,7 @@ function NeighborhoodSetting() {
 
   return (
     <SettingCard icon={<MapPin className="size-5" />} title="Neighborhood" titleId={titleId}>
-      <p className="text-muted">
-        Your listings show this neighborhood, and neighbors can filter the board by it. Changing it moves all your
-        listings.
-      </p>
+      <p className="text-muted">Shown on your listings.</p>
       {areas === undefined ? (
         <Skeleton className="mt-4 h-11 w-72" />
       ) : areas.length === 0 ? (
@@ -116,10 +113,7 @@ function EmailSetting() {
 
   return (
     <SettingCard icon={<Mail className="size-5" />} title="Email notifications" titleId={titleId}>
-      <p className="text-muted">
-        Everything reaches you in the app. Switch this on to also get requests, reminders and messages by email.
-        LendLoop keeps your address only while it&apos;s on.
-      </p>
+      <p className="text-muted">Get requests, reminders and messages by email too.</p>
       <div className="mt-4 flex items-center justify-between gap-4 rounded-xl bg-paper px-4 py-3">
         <label htmlFor={switchId} className="min-w-0">
           <span className="block font-semibold">Email me too</span>
@@ -152,9 +146,6 @@ function EmailSetting() {
           />
         </button>
       </div>
-      <p className="mt-2 text-sm text-muted">
-        If this LendLoop hasn&apos;t set up an email provider yet, notifications stay in the app.
-      </p>
       {save.error ? (
         <p role="alert" className="mt-2 text-sm font-medium text-alert">
           {save.error}

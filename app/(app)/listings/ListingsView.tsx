@@ -37,7 +37,7 @@ export function ListingsView() {
     <>
       <PageHeader
         title="My listings"
-        lead="The tools you lend. Neighbors see the photo, name, category, condition and description."
+        lead="The tools you lend."
         action={
           <Button onClick={() => setAdding(true)}>
             <Plus aria-hidden className="size-5" />

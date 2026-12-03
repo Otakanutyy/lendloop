@@ -32,7 +32,7 @@ const CASES: Case[] = [
   { name: "listings", path: "/listings", expectText: "3 listings" },
   { name: "listings empty", path: "/listings?state=empty", expectText: "You haven't listed anything yet" },
   { name: "listings failed", path: "/listings?q.tools:mine=error", expectText: "Your listings didn't load" },
-  { name: "listings add dialog", path: "/listings?new=1", expectText: "The board crops it to 4:3 as shown" },
+  { name: "listings add dialog", path: "/listings?new=1", expectText: "JPEG, PNG or WebP, up to 5 MB." },
 
   // Requests
   { name: "my requests", path: "/requests", expectText: "With you now" },

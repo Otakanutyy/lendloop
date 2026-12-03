@@ -64,7 +64,7 @@ export function BrowseView() {
     <>
       <PageHeader
         title="Browse tools"
-        lead="Everything your neighbors lend. Ask for the days you need and the lender gets a notification."
+        lead="Everything your neighbors lend."
       />
 
       <div className="mb-6 space-y-4">

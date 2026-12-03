@@ -52,11 +52,6 @@ export function ToolFormDialog({
       onClose={onClose}
       dismissible={!pending}
       title={initial ? "Edit listing" : "List a tool"}
-      description={
-        initial
-          ? "Changes show up for neighbors right away."
-          : "Neighbors see the photo, name, category, condition and description. The public page shows only the name and category."
-      }
     >
       {open ? (
         <ToolForm
@@ -250,8 +245,7 @@ function PhotoPicker({
           Photo
         </p>
         <p id={`${id}-hint`} className="mt-1 text-sm text-muted">
-          Optional. JPEG, PNG or WebP up to {PHOTO_UPLOAD.maxBytes / 1024 / 1024} MB. The board crops it to 4:3 as
-          shown, so keep the tool in the middle.
+          Optional. JPEG, PNG or WebP, up to {PHOTO_UPLOAD.maxBytes / 1024 / 1024} MB.
         </p>
         <input
           ref={input}

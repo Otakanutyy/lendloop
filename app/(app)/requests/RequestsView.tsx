@@ -12,7 +12,7 @@ export function RequestsView() {
     <>
       <PageHeader
         title="My requests"
-        lead="Tools you asked to borrow. Reminders and the automation log for each loan show up here too."
+        lead="Tools you asked to borrow."
       />
       <SectionBoundary title="Your requests didn't load">
         <Outgoing />

@@ -51,7 +51,7 @@ export function BorrowDialog({
       open={tool !== null}
       onClose={onClose}
       title={tool ? `Borrow ${tool.name}` : "Borrow"}
-      description={tool ? `Lent by ${tool.lenderName}. They get a notification and answer here.` : undefined}
+      description={tool ? `Lent by ${tool.lenderName}` : undefined}
     >
       {tool ? <BorrowForm key={tool._id} tool={tool} today={today} onDone={onClose} /> : null}
     </Dialog>

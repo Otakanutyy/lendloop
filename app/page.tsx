@@ -51,7 +51,7 @@ export default function HomePage() {
             <h2 id="board-heading" className="display text-[1.75rem] sm:text-[2rem]">
               On the board right now
             </h2>
-            <p className="text-sm text-muted">Tool names only. Sign in to see who&apos;s lending.</p>
+            <p className="text-sm text-muted">Sign in to see who&apos;s lending.</p>
           </div>
           <SectionBoundary title="The board didn't load">
             <PublicShelf />

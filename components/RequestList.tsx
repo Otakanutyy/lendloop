@@ -300,7 +300,7 @@ function Thread({ requestId }: { requestId: Id<"requests"> }) {
     <div className="rounded-xl border border-line bg-paper p-3">
       {thread.messages.length === 0 ? (
         <p className="px-1 py-2 text-sm text-muted">
-          No messages yet. Agree a pick-up time, or ask anything about the tool.
+          No messages yet.
         </p>
       ) : (
         <ol className="max-h-72 space-y-2 overflow-y-auto overscroll-contain px-1 py-1" aria-label="Messages">
@@ -348,7 +348,7 @@ function Thread({ requestId }: { requestId: Id<"requests"> }) {
           </Button>
         </form>
       ) : (
-        <p className="mt-2 px-1 text-sm text-muted">This request is closed, so new messages are off.</p>
+        <p className="mt-2 px-1 text-sm text-muted">This request is closed.</p>
       )}
       {send.error ? (
         <p role="alert" className="mt-2 px-1 text-sm font-medium text-alert">
@@ -404,7 +404,6 @@ function RateOther({ request, perspective }: { request: RequestView; perspective
             </button>
           );
         })}
-        {request.myRating !== null ? <span className="ml-2 text-sm text-muted">Tap to change</span> : null}
       </div>
       {rate.error ? (
         <p role="alert" className="mt-1 text-sm font-medium text-alert">

@@ -12,7 +12,7 @@ export function IncomingView() {
     <>
       <PageHeader
         title="Incoming requests"
-        lead="Requests for your tools. Approve or decline them, and mark loans returned when the tool is back."
+        lead="Requests for your tools."
       />
       <SectionBoundary title="Incoming requests didn't load">
         <Incoming />

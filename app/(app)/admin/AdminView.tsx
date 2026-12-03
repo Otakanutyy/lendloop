@@ -41,7 +41,7 @@ export function AdminView() {
     <>
       <PageHeader
         title="Admin"
-        lead="Check that notifications and reminders are going out, review every loan, mark Trusted Lenders and manage neighborhoods. Remove listings from Browse tools."
+        lead="Notifications, reminders, loans, Trusted Lenders and neighborhoods."
       />
       <div className="space-y-14">
         <SectionBoundary title="Automation health didn't load">
@@ -346,9 +346,7 @@ function TrustedSuggestions() {
   return (
     <section aria-labelledby="suggestions-heading">
       <SectionHeader id="suggestions-heading" title="Trusted Lender suggestions" count={suggestions?.length} />
-      <p className="mb-4 max-w-2xl text-muted">
-        Lenders with at least 3 ratings averaging 4.5 stars or more. Nobody is marked until you say so.
-      </p>
+      <p className="mb-4 max-w-2xl text-muted">Lenders rated 4.5 stars or higher by at least 3 borrowers.</p>
       {approve.error ? (
         <p role="alert" className="mb-3 text-sm font-medium text-alert">
           {approve.error}
@@ -408,9 +406,6 @@ function Neighborhoods() {
   return (
     <section aria-labelledby="areas-heading">
       <SectionHeader id="areas-heading" title="Neighborhoods" count={areas?.length} />
-      <p className="mb-4 max-w-2xl text-muted">
-        Members pick one in Settings; their listings show it and Browse tools can filter by it.
-      </p>
       <form onSubmit={handleSubmit} className="mb-4 flex max-w-md items-end gap-2">
         <div className="min-w-0 flex-1">
           <label htmlFor="new-area" className="text-sm font-semibold">

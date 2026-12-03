@@ -36,6 +36,8 @@ const FAKE_EMAIL_PATH = "/fake-email/emails";
 type Bridge = {
   failPaths: Set<string>;
   emails: SentEmail[];
+  /** When set, the fake email API answers with this status and body instead of 200. */
+  emailReply?: { status: number; body: Record<string, unknown> };
   /** Rewrites a Convex JSON answer before n8n sees it, to simulate time passing. */
   rewrite: Map<string, (body: Record<string, unknown>) => Record<string, unknown>>;
 };
@@ -52,8 +54,9 @@ function serveConvexHttp(world: World, bridge: Bridge): Promise<Server> {
         idempotencyKey: req.headers["idempotency-key"] as string | undefined,
         body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
       });
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ id: `email-${bridge.emails.length}` }));
+      const reply = bridge.emailReply ?? { status: 200, body: { id: `email-${bridge.emails.length}` } };
+      res.writeHead(reply.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(reply.body));
       return;
     }
     if (failPaths.has(path)) {
@@ -473,4 +476,45 @@ describe.skipIf(!N8N_URL)("n8n round trip against the real workflows", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].body).toMatchObject({ to: [ADMIN_EMAIL], subject: summaries[0].title });
   }, 180_000);
+
+  test("email failures: test-mode rejections are dropped, outages retried, then reported", async () => {
+    const failures = async () => (await world.admin.query(api.admin.automationHealth, {})).workflowFailures;
+    const before = (await failures()).length;
+    // Webhook-triggered, so the email sub-workflow runs inside the n8n server (a CLI
+    // run would exit before the retries finish).
+    let round = 0;
+    const emailAdmin = async (attempts: number) => {
+      const sent = bridge.emails.length;
+      const toolId = await listTool(`Email check ${++round}`);
+      const requestId = await world.admin.mutation(api.requests.create, {
+        toolId,
+        startDate: isoDay(20 + round),
+        endDate: isoDay(20 + round),
+      });
+      await world.alice.mutation(api.requests.approve, { requestId });
+      await until(async () => bridge.emails.length, (count) => count >= sent + attempts, 60_000);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      expect(bridge.emails.length).toBe(sent + attempts);
+    };
+
+    try {
+      bridge.emailReply = {
+        status: 403,
+        body: {
+          statusCode: 403,
+          name: "validation_error",
+          message: "You can only send testing emails to your own email address (owner@example.com).",
+        },
+      };
+      await emailAdmin(1);
+      expect(await failures()).toHaveLength(before);
+
+      bridge.emailReply = { status: 503, body: { statusCode: 503, name: "service_unavailable", message: "Try later" } };
+      await emailAdmin(4);
+      const reported = await until(failures, (list) => list.length > before, 30_000);
+      expect(reported.some((f) => f.workflowName === "LendLoop · Email" && f.lastNodeExecuted === "Retry send")).toBe(true);
+    } finally {
+      bridge.emailReply = undefined;
+    }
+  }, 240_000);
 });

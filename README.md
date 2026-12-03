@@ -113,7 +113,7 @@ docker compose exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id=lendloo
 
 ### Email (optional)
 
-Members switch email on in **Settings**. Convex keeps their address only while it's on, and n8n asks for it only when sending. Set `LENDLOOP_EMAIL_FROM` and `LENDLOOP_EMAIL_API_KEY` (a [Resend](https://resend.com) key) on the n8n container to turn sending on; `LENDLOOP_APP_URL` adds a link to each email. Without them, email stays off and everything still arrives in the app. Each email uses the notification's `dedupeKey` as Resend's `Idempotency-Key`.
+Members switch email on in **Settings**. Convex keeps their address only while it's on, and n8n asks for it only when sending. Set `LENDLOOP_EMAIL_API_KEY` (a [Resend](https://resend.com) key) on the n8n container to turn sending on, and `LENDLOOP_EMAIL_FROM` to a sender on a domain verified in Resend. Without a sender, n8n uses Resend's test sender `onboarding@resend.dev`, which only delivers to the Resend account's own address; the email workflow drops those expected rejections instead of reporting them. `LENDLOOP_APP_URL` adds a link to each email. Without a key, email stays off and everything still arrives in the app. Each email uses the notification's `dedupeKey` as Resend's `Idempotency-Key`; rate limits, server and network errors get three more tries, and any other failure is reported on the Admin page.
 
 ### Making yourself an admin without ADMIN_EMAILS
 
@@ -160,7 +160,7 @@ If you run n8n without the bundled image, import the files in `n8n/workflows/`. 
 | `N8N_EVENTS_WEBHOOK_URL` | Full URL of the n8n request-events webhook. When it is unset, events are marked `skipped`. |
 | `N8N_EVENTS_WEBHOOK_SECRET` | Signs Convex → n8n tokens. At least 32 characters. |
 | `AUTOMATION_API_SECRET` | Verifies n8n → Convex tokens. At least 32 characters. Different from the webhook secret. |
-| `ADMIN_EMAILS` | Optional. Comma-separated emails that get the admin role on sign-in when Clerk marks the email as verified. |
+| `ADMIN_EMAILS` | Optional. Comma-separated emails that get the admin role on sign-in when Clerk marks the email as verified. `*` makes every member an admin (for demos and reviews; the live demo uses it). |
 
 ### n8n container (`.env`, read by Docker Compose)
 
@@ -267,7 +267,7 @@ Design rules came from these skills: Anthropic's `frontend-design` (design plan 
 - Public functions are built with four wrappers in `convex/model/auth.ts`: `userQuery`, `userMutation`, `adminQuery`, and `adminMutation`. They resolve the caller from `ctx.auth` and the `users` table. No function takes a user ID from the client.
 - Ownership checks are pure functions in `convex/model/permissions.ts`: `canEditTool`, `canRemoveTool`, and `checkTransition`. The tests call the real mutations as different users.
 - A user edits and deletes only their own listings and acts only on requests where they are the lender or the borrower. An admin removes any listing, sees every loan, and grants or revokes Trusted Lender. Admins do not act on other people's requests.
-- The `admin` role is stored in Convex and changes only through `ADMIN_EMAILS` (verified email only) or the internal `users:setRole` mutation. Role changes, Trusted Lender changes, listing removals, and delivery retries go to `auditLog`.
+- The `admin` role is stored in Convex and changes only through `ADMIN_EMAILS` (verified email only, or `*` for everyone in a demo) or the internal `users:setRole` mutation. Role changes, Trusted Lender changes, listing removals, and delivery retries go to `auditLog`.
 - The Next.js server holds no secret. Pages render on the client, and Convex verifies the Clerk token on every call, so signed-out visitors see a sign-in prompt and get no data.
 
 **n8n and Convex authenticate each other with signed tokens.**
@@ -351,12 +351,12 @@ Every tool is annotated read-only and returns text plus `structuredContent` with
 ## Tests
 
 ```bash
-npm test           # 72 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency), the API contract, the docs MCP server, UI helpers
+npm test           # 73 tests: Convex (RBAC, state machine, outbox, signed endpoints, idempotency), the API contract, the docs MCP server, UI helpers
 npm run typecheck  # app and Convex
 npm run lint
 npm run lint:api   # OpenAPI spec, Redocly recommended rules
 npm run test:ui    # 154 Playwright tests of the interface and the API docs page, on desktop and phone sizes
-npm run test:e2e   # 11 round trips through the real n8n workflows (needs a running n8n, see below)
+npm run test:e2e   # 12 round trips through the real n8n workflows (needs a running n8n, see below)
 ```
 
 ### Continuous integration

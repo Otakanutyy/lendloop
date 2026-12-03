@@ -42,12 +42,25 @@ function optionalUrl(name) {
   return optional(name) === null ? null : requireUrl(name);
 }
 
-/** Email is off unless both the sender and the API key are set. */
+// Resend's shared test sender: it delivers only to the Resend account's own address.
+const RESEND_TEST_SENDER = "LendLoop <onboarding@resend.dev>";
+
+/**
+ * Email is on when LENDLOOP_EMAIL_API_KEY is set. Without LENDLOOP_EMAIL_FROM
+ * it sends from Resend's test sender; set a sender on a verified domain to
+ * reach everyone. Email is optional, so a half setup never stops n8n.
+ */
 function emailSettings() {
-  const from = optional("LENDLOOP_EMAIL_FROM");
   const apiKey = optional("LENDLOOP_EMAIL_API_KEY");
-  if ((from === null) !== (apiKey === null)) {
-    throw new Error("Set both LENDLOOP_EMAIL_FROM and LENDLOOP_EMAIL_API_KEY, or neither (email off)");
+  let from = optional("LENDLOOP_EMAIL_FROM");
+  if (apiKey === null) {
+    if (from !== null) console.warn("LENDLOOP_EMAIL_FROM is set without LENDLOOP_EMAIL_API_KEY; email stays off.");
+    from = null;
+  } else if (from === null) {
+    from = RESEND_TEST_SENDER;
+    console.warn(
+      `Email sends from ${RESEND_TEST_SENDER}, which only reaches the Resend account's own address. Set LENDLOOP_EMAIL_FROM on a verified domain to email everyone.`,
+    );
   }
   return { from: from ?? "", apiKey, apiUrl: optionalUrl("LENDLOOP_EMAIL_API_URL") ?? RESEND_API_URL };
 }

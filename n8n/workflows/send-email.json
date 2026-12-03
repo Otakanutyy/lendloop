@@ -5,8 +5,8 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Email\n\nOther LendLoop workflows call this after they create an in-app notification. It never stores addresses.\n\n1. **Prepare emails** stops here when email is not set up (`LENDLOOP_EMAIL_FROM` and `LENDLOOP_EMAIL_API_KEY` on the n8n service).\n2. Ask Convex for the member's address (signed, purpose `email.lookup`). Convex only answers for members who switched email on in Settings; everyone else is dropped by **Has an address?**.\n3. Send through the Resend API. `Idempotency-Key` = the notification's `dedupeKey`, so a retry within 24 h never sends twice.\n\nA send that still fails after 3 tries fails the run, and the error workflow reports it on the LendLoop admin page. Successful runs are not saved, so addresses don't stay in n8n.",
-        "height": 460,
+        "content": "## Email\n\nOther LendLoop workflows call this after they create an in-app notification. It never stores addresses.\n\n1. **Prepare emails** stops here when email is not set up (`LENDLOOP_EMAIL_FROM` and `LENDLOOP_EMAIL_API_KEY` on the n8n service).\n2. Ask Convex for the member's address (signed, purpose `email.lookup`). Convex only answers for members who switched email on in Settings; everyone else is dropped by **Has an address?**.\n3. Send through the Resend API. `Idempotency-Key` = the notification's `dedupeKey`, so a retry within 24 h never sends twice.\n\n**Sort send failures**: Resend's test sender only reaches the Resend account's own address, so those 403s are dropped; rate limits, 5xx and network errors get 3 more tries in **Retry send**; anything else fails the run at once, and the error workflow reports it on the LendLoop admin page. Successful runs are not saved, so addresses don't stay in n8n.",
+        "height": 520,
         "width": 460,
         "color": 7
       },
@@ -196,7 +196,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ from: $('Config').first().json.emailFrom, to: [$json.email], subject: $('Prepare emails').item.json.subject, text: $('Prepare emails').item.json.text }) }}",
+        "jsonBody": "={{ JSON.stringify({ from: $('Config').first().json.emailFrom, to: [$('Has an address?').item.json.email], subject: $('Prepare emails').item.json.subject, text: $('Prepare emails').item.json.text }) }}",
         "options": {
           "timeout": 10000,
           "batching": {
@@ -215,15 +215,73 @@
         1540,
         300
       ],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
       "credentials": {
         "httpHeaderAuth": {
           "id": "lendloopEmailApi",
           "name": "LendLoop · Email API (Resend)"
         }
-      }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Sorts failed sends from the first attempt.\n// - Resend's test sender (onboarding@resend.dev) may only email the Resend account's own\n//   address. Until a domain is verified those 403s are expected: dropped.\n// - Rate limits, server errors and network errors get up to 3 more tries in \"Retry send\".\n// - Anything else (a bad sender, a bad key) won't fix itself: the run fails and is reported.\nconst testMode = /only send testing emails|verify a domain/i;\nconst retry = [];\nconst permanent = [];\n$input.all().forEach((item, index) => {\n  const text = JSON.stringify(item.json);\n  const code = String(item.json.error?.httpCode ?? '');\n  if (testMode.test(text)) return;\n  if (code === '' || code === '429' || code.startsWith('5')) retry.push({ json: {}, pairedItem: { item: index } });\n  else permanent.push(`${code} ${text.slice(0, 300)}`);\n});\nif (permanent.length > 0) {\n  throw new Error(`${permanent.length} email(s) could not be sent: ${permanent[0]}`);\n}\nreturn retry;"
+      },
+      "id": "7c40ed91-480b-5058-86bc-bc6669dcf5c2",
+      "name": "Sort send failures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.emailApiUrl }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $('Prepare emails').item.json.dedupeKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from: $('Config').first().json.emailFrom, to: [$('Has an address?').item.json.email], subject: $('Prepare emails').item.json.subject, text: $('Prepare emails').item.json.text }) }}",
+        "options": {
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "751e5b69-7088-59dd-b2fd-c5c962334266",
+      "name": "Retry send",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        460
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "lendloopEmailApi",
+          "name": "LendLoop · Email API (Resend)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     }
   ],
   "connections": {
@@ -287,6 +345,29 @@
         [
           {
             "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Sort send failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sort send failures": {
+      "main": [
+        [
+          {
+            "node": "Retry send",
             "type": "main",
             "index": 0
           }

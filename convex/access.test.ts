@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
-import { isoDay, listDrill, setupWorld, type World } from "./test.helpers";
+import { isoDay, listDrill, setEnv, setupWorld, type World } from "./test.helpers";
 
 const NOW = new Date("2026-06-01T10:00:00Z");
 
@@ -111,6 +111,19 @@ describe("roles", () => {
     const world = await setupWorld();
     expect(await world.admin.query(api.users.me, {})).toMatchObject({ role: "admin" });
     expect(await world.alice.query(api.users.me, {})).toMatchObject({ role: "user" });
+  });
+
+  test("ADMIN_EMAILS=* makes every member an admin, existing ones on their next sign-in", async () => {
+    const world = await setupWorld();
+    expect(await world.alice.query(api.users.me, {})).toMatchObject({ role: "user" });
+    setEnv({ ADMIN_EMAILS: "*" });
+    await world.alice.mutation(api.users.ensureCurrent, {});
+    expect(await world.alice.query(api.users.me, {})).toMatchObject({ role: "admin" });
+    const newcomer = world.t.withIdentity({ tokenIdentifier: "test|newcomer", name: "Newcomer" });
+    await newcomer.mutation(api.users.ensureCurrent, {});
+    expect(await newcomer.query(api.users.me, {})).toMatchObject({ role: "admin" });
+    const audit = await world.admin.query(api.admin.auditLog, {});
+    expect(audit.filter((entry) => entry.detail === "admin (ADMIN_EMAILS=*)")).toHaveLength(2);
   });
 
   test("regular users cannot call admin functions", async () => {

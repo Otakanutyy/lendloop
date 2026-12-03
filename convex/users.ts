@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { getViewer, userMutation } from "./model/auth";
-import { readAdminEmails } from "./model/config";
+import { isBootstrapAdminEmail, readAdminEmails } from "./model/config";
 import { LIMITS, roleValidator } from "./model/domain";
 import { appError } from "./model/errors";
 
@@ -49,11 +49,8 @@ export const ensureCurrent = mutation({
     const name = (identity.name ?? args.displayName ?? "")
       .trim()
       .slice(0, LIMITS.displayNameMax) || "Neighbor";
-    const email = identity.email?.toLowerCase();
-    const isBootstrapAdmin =
-      email !== undefined &&
-      identity.emailVerified === true &&
-      readAdminEmails().has(email);
+    const isBootstrapAdmin = isBootstrapAdminEmail(identity.email, identity.emailVerified === true);
+    const reason = readAdminEmails().has("*") ? "admin (ADMIN_EMAILS=*)" : "admin (ADMIN_EMAILS bootstrap)";
 
     const existing = await ctx.db
       .query("users")
@@ -74,7 +71,7 @@ export const ensureCurrent = mutation({
           actorId: null,
           action: "user.role_set",
           targetId: userId,
-          detail: "admin (ADMIN_EMAILS bootstrap)",
+          detail: reason,
         });
       }
       return userId;
@@ -92,7 +89,7 @@ export const ensureCurrent = mutation({
         actorId: null,
         action: "user.role_set",
         targetId: existing._id,
-        detail: "admin (ADMIN_EMAILS bootstrap)",
+        detail: reason,
       });
     }
     return existing._id;

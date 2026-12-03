@@ -37,6 +37,21 @@ export function readAutomationApiSecret(env: Env = process.env): string | null {
   return secret && secret.length >= MIN_SECRET_LENGTH ? secret : null;
 }
 
+/**
+ * Whether a signing-in member becomes an admin. `ADMIN_EMAILS=*` makes every
+ * member an admin (for demos and reviews); otherwise the verified email must
+ * be on the list.
+ */
+export function isBootstrapAdminEmail(
+  email: string | undefined,
+  emailVerified: boolean,
+  env: Env = process.env,
+): boolean {
+  const admins = readAdminEmails(env);
+  if (admins.has("*")) return true;
+  return email !== undefined && emailVerified && admins.has(email.toLowerCase());
+}
+
 export function readAdminEmails(env: Env = process.env): ReadonlySet<string> {
   return new Set(
     (env.ADMIN_EMAILS ?? "")
